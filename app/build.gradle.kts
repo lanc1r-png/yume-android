@@ -12,11 +12,19 @@ android {
         applicationId = "app.yume.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        manifestPlaceholders["appLabel"] = "Yume"
     }
 
     buildTypes {
+        create("preview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-oneui02"
+            manifestPlaceholders["appLabel"] = "Yume Preview"
+            matchingFallbacks += "debug"
+        }
         release {
             isMinifyEnabled = false
         }
@@ -33,6 +41,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.documentfile:documentfile:1.0.1")

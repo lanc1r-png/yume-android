@@ -16,7 +16,7 @@ object Prefs {
     const val KEY_ANIM = "manga.anim"
     const val KEY_TAPZONES = "manga.tapzones"
     const val KEY_AWAKE = "set.keepAwake"
-    const val KEY_ACCENT = "android.accent"
+    const val KEY_LOW_MOTION = "set.android.reduceMotion"
     const val KEY_RESUME = "set.resume"
     const val KEY_AUTONEXT = "set.autoNext"
     const val KEY_KODIK_DIRECT = "set.kodikDirect"
@@ -87,6 +87,8 @@ object Prefs {
         private set
 
     var haptics by mutableStateOf(true)
+    var reduceMotion by mutableStateOf(false)
+        private set
     var glass by mutableStateOf(false)
         private set
 
@@ -127,7 +129,8 @@ object Prefs {
         theme = KV.getString(KEY_THEME, "system") ?: "system"
         mangaMode = KV.getString(KEY_MODE, "auto") ?: "auto"
         mangaAnim = KV.getString(KEY_ANIM, "slide") ?: "slide"
-        accent = KV.getString(KEY_ACCENT, "dynamic") ?: "dynamic"
+        accent = accentFor(platform)
+        reduceMotion = KV.getBool(KEY_LOW_MOTION, false)
         tapZones = KV.getBool(KEY_TAPZONES, true)
         haptics = KV.getBool(KEY_HAPTICS, true)
         glass = KV.getBool(KEY_GLASS, false)
@@ -172,6 +175,7 @@ object Prefs {
     fun selectPlatform(value: String) {
         if (value !in ACTIVE_PLATFORMS) return
         platform = value
+        accent = accentFor(value)
         KV.putString(KEY_PLATFORM, value)
     }
 
@@ -190,9 +194,16 @@ object Prefs {
         KV.putString(KEY_ANIM, value)
     }
 
+    private fun accentFor(site: String) = ShellPolicy.accent(site) { KV.getString(it, null) }
+
+    fun setReducedMotion(value: Boolean) {
+        reduceMotion = value
+        KV.putBool(KEY_LOW_MOTION, value)
+    }
+
     fun selectAccent(value: String) {
         accent = value
-        KV.putString(KEY_ACCENT, value)
+        KV.putString(ShellPolicy.accentKey(platform), value)
     }
 
     fun updateTapZones(value: Boolean) {

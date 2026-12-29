@@ -1,15 +1,17 @@
 package app.yume.android.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import app.yume.android.Prefs
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,20 +26,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 
 /** Высота плавающей панели вкладок без внешних отступов. */
-val FloatingBarHeight: Dp = 64.dp
+val FloatingBarHeight: Dp = 68.dp
 
 /**
  * Плавающая панель-капсула в стиле One UI: одна «таблетка», активная вкладка подсвечена своей таблеткой.
@@ -51,82 +52,46 @@ fun FloatingTabBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     glass: Boolean = false,
+    wide: Boolean = false,
+    compact: Boolean = false,
 ) {
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
-    val container = if (glass) scheme.surfaceContainerHigh.copy(alpha = 0.55f) else scheme.surfaceContainerHigh
-    Surface(
-        modifier = modifier.widthIn(max = 480.dp).fillMaxWidth().height(FloatingBarHeight),
-        shape = CircleShape,
-        color = container,
-        tonalElevation = if (glass) 0.dp else 3.dp,
-        shadowElevation = if (glass) 4.dp else 10.dp,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            titles.forEachIndexed { i, title ->
-                TabItem(
-                    title = title,
-                    icon = icons[i],
-                    selected = selected == i,
-                    glass = glass,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (selected != i) Haptics.tap(view)
+    val container = scheme.surface.copy(alpha = if (glass) .78f else 1f)
+    val showActiveLabel = compact && LocalDensity.current.fontScale <= 1.4f
+    val motion = androidx.compose.animation.core.tween<Color>(if (Prefs.reduceMotion) 0 else 170)
+    @Composable fun Destination(i: Int, modifier: Modifier) {
+        val active = i == selected
+        val pill by animateColorAsState(if (active) scheme.primaryContainer else Color.Transparent, motion, label = "pill")
+        val ink by animateColorAsState(if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant, motion, label = "ink")
+        Column(
+            modifier.height(56.dp).clip(CircleShape).background(pill)
+                .semantics { contentDescription = titles[i] }
+                .selectable(selected = active, role = Role.Tab) {
+                    if (!active) {
+                        Haptics.tap(view)
                         onSelect(i)
-                    },
-                )
-            }
+                    }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(icons[i], null, Modifier.size(if (compact) 26.dp else 22.dp), tint = ink)
+            if (!compact || (showActiveLabel && active)) Text(
+                titles[i], color = ink, maxLines = 1, softWrap = false,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp),
+                modifier = Modifier.clearAndSetSemantics {},
+            )
         }
     }
-}
-
-@Composable
-private fun TabItem(
-    title: String,
-    icon: ImageVector,
-    selected: Boolean,
-    glass: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        if (pressed) 0.92f else 1f,
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "tabScale",
-    )
-    val pill by animateColorAsState(
-        if (selected) scheme.primaryContainer.copy(alpha = if (glass) 0.8f else 1f) else Color.Transparent,
-        label = "tabPill",
-    )
-    val tint by animateColorAsState(
-        if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-        label = "tabTint",
-    )
-    Box(
-        modifier
-            .height(52.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .background(pill)
-            .clickable(interactionSource = source, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
+    Surface(
+        modifier = if (wide) modifier else modifier.widthIn(max = 540.dp).fillMaxWidth().height(FloatingBarHeight),
+        shape = RoundedCornerShape(34.dp), color = container, shadowElevation = 3.dp,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(22.dp))
-            Text(
-                title,
-                color = tint,
-                maxLines = 1,
-                softWrap = false,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp),
-            )
+        if (wide) Column(Modifier.padding(6.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            titles.indices.forEach { Destination(it, Modifier.fillMaxWidth()) }
+        } else Row(Modifier.padding(6.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+            titles.indices.forEach { Destination(it, Modifier.weight(if (showActiveLabel && it == selected) 2f else 1f)) }
         }
     }
 }

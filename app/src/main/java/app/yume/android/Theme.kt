@@ -13,6 +13,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,13 +28,23 @@ private fun parseHex(hex: String): Color? = try {
 }
 
 /** Подкрашивает схему выбранным акцентным цветом. */
-private fun ColorScheme.withAccent(accent: Color, dark: Boolean): ColorScheme {
+private fun ColorScheme.withAccent(requested: Color, dark: Boolean): ColorScheme {
+    fun contrast(a: Color, b: Color): Float {
+        val x = a.luminance()
+        val y = b.luminance()
+        return (maxOf(x, y) + .05f) / (minOf(x, y) + .05f)
+    }
+    var accent = requested
+    val ink = if (dark) Color.White else Color.Black
+    for (step in 1..20) {
+        if (minOf(contrast(accent, background), contrast(accent, surface)) >= 4.5f) break
+        accent = lerp(requested, ink, step / 20f)
+    }
     val container = if (dark) lerp(accent, Color.Black, 0.55f) else lerp(accent, Color.White, 0.78f)
     val onContainer = if (dark) lerp(accent, Color.White, 0.8f) else lerp(accent, Color.Black, 0.7f)
-    val luminance = 0.299f * accent.red + 0.587f * accent.green + 0.114f * accent.blue
     return copy(
         primary = accent,
-        onPrimary = if (luminance > 0.6f) Color.Black else Color.White,
+        onPrimary = if (contrast(accent, Color.Black) >= contrast(accent, Color.White)) Color.Black else Color.White,
         primaryContainer = container,
         onPrimaryContainer = onContainer,
         secondaryContainer = container,
@@ -73,8 +84,17 @@ fun YumeTheme(dark: Boolean, accent: String = "dynamic", content: @Composable ()
         else -> LightFallback
     }
     val custom = if (accent == "dynamic") null else parseHex(accent)
+    val palette = base.copy(
+        background = if (dark) Color(0xFF08090B) else Color(0xFFF2F3F6),
+        surface = if (dark) Color(0xFF191A1E) else Color.White,
+        surfaceContainer = if (dark) Color(0xFF1E2024) else Color.White,
+        surfaceContainerHigh = if (dark) Color(0xFF282A30) else Color(0xFFE7E9EE),
+        onBackground = if (dark) Color(0xFFF7F8FA) else Color(0xFF16181B),
+        onSurface = if (dark) Color(0xFFF7F8FA) else Color(0xFF16181B),
+        onSurfaceVariant = if (dark) Color(0xFFB7BAC4) else Color(0xFF585D68),
+    )
     MaterialTheme(
-        colorScheme = if (custom != null) base.withAccent(custom, dark) else base,
+        colorScheme = palette.withAccent(custom ?: base.primary, dark),
         shapes = OneUiShapes,
         typography = OneUiTypography,
         content = content,
