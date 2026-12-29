@@ -29,6 +29,8 @@ class Discovery04Test {
         val privateRow = JSONObject("""{"site_ids":[4]}""")
         for (site in common) assertFalse(Discovery.accepts(site, privateRow))
         assertTrue(Discovery.accepts(Site.HENTAI, privateRow))
+        assertFalse(Discovery.accepts(Site.MANGA, JSONObject("""{"site_ids":[1,4]}""")))
+        assertTrue(Discovery.accepts(Site.MANGA, JSONObject("""{"site_ids":[1]}""")))
         for (site in Site.entries.filter { it.isBook }) {
             assertEquals(site to 42, Discovery.noteSource(title().readKeyFor(site)))
         }

@@ -95,10 +95,15 @@ internal object Discovery {
         fun suggestions(local: List<String>): List<String> {
             if (query.length !in 3..80) return emptyList()
             val known = local + listOf("Наруто", "Ван-Пис", "Блич", "Тетрадь смерти", "Берсерк", "Атака титанов")
-            val closest = known.asSequence().filter { it.length <= 100 && normalize(it) != query }
+            if (known.any { normalize(it) == query }) return emptyList()
+            val closest = known.asSequence().filter { it.length <= 100 }
                 .map { it to score(it) }.filter { it.second >= 45 }.maxByOrNull { it.second }?.first
-            return listOfNotNull(closest, keyboard(query), latin(query), cyrillic(query))
-                .distinctBy(::normalize).filter { normalize(it) != query }.take(3)
+            if (closest != null) return listOf(closest)
+            val layout = keyboard(query)?.takeIf { text ->
+                text.any { it in "аеёиоуыэюяaeiou" } && text.none { it in "[];',." }
+            }
+            return listOfNotNull(layout, latin(query), cyrillic(query))
+                .distinctBy(::normalize).filter { normalize(it) != query }.take(2)
         }
     }
 }

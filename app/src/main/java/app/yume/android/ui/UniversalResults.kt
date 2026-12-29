@@ -117,7 +117,8 @@ internal fun UniversalResults(raw: String, mode: SearchMode, revision: Int) {
                 }.sortedByDescending { it.second }.map { it.first }
                 val writers = library.flatMap { it.title.authors.orEmpty() }
                     .filter { it.id != null && matcher.score(it.title) > 0 }.distinctBy { it.id }
-                val alternatives = matcher.suggestions(if (authors) writers.map { it.title } else ranked.flatMap { it.names })
+                val alternatives = if (!remote && ranked.isNotEmpty()) emptyList()
+                    else matcher.suggestions(if (authors) writers.map { it.title } else ranked.flatMap { it.names })
                 Triple(ranked, writers, alternatives)
             }.let { (hits, writers, alternatives) ->
                 session.checkCurrent()
@@ -155,7 +156,9 @@ internal fun UniversalResults(raw: String, mode: SearchMode, revision: Int) {
                         Text(person.title + "  ›", Modifier.fillMaxWidth().padding(16.dp))
                     }
                 }
-                if (query.length >= 2) item { More(people) { scope.launch { findPeople() } } }
+                if (query.length >= 2 && (known.isEmpty() || people.more || people.error != null)) {
+                    item { More(people) { scope.launch { findPeople() } } }
+                }
             } else {
                 if (selected == null && matches.isNotEmpty()) {
                     item { Text("На устройстве", style = MaterialTheme.typography.titleMedium) }

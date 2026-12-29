@@ -124,7 +124,7 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                     Result.failure(e)
                 }
             }
-            d.await()?.let { full ->
+            d.await()?.takeIf { it.id == initial.id }?.let { full ->
                 t = full.copy(cover = full.cover ?: t.cover, slugUrl = full.slugUrl ?: t.slugUrl)
             }
             val res = c.await()
@@ -215,6 +215,9 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                         }
                     }
                 }
+            }
+            if (!ready && site.isRanobe && saved != null && app.yume.android.data.OfflineStore.isDownloaded(t.id, saved)) {
+                item { ResumeAction(app.yume.android.data.SearchHit(site, t)) }
             }
             if (ready) {
                 item {

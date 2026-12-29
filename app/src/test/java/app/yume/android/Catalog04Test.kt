@@ -46,6 +46,10 @@ class Catalog04Test {
         assertTrue(SearchHistory.items.isEmpty())
         assertEquals(filter, CatalogModel.applied)
         assertEquals("Манга", LibrarySearch.snapshot(Sessions.current).single().title.name)
+        BookmarkStore.add(Bookmark(titleKey = 101, chapterID = 2, chapterLabel = "Глава", position = 3, isText = true, snippet = "Пример", note = "Заметка"))
+        val orphan = LibrarySearch.snapshot(Sessions.current).single { it.title.id == 101 }
+        assertEquals(Site.RANOBE, orphan.site)
+        assertTrue(orphan.annotation.contains("Заметка"))
         val encoded = BackupFormat.encode("user-1", KV.all()) { error("unexpected file") }
         val plan = BackupFormat.inspect(encoded, "user-1")
         assertTrue(LibrarySearch.annotationKey(Site.MANGA, 42) in plan.values)

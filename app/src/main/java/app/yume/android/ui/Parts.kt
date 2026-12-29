@@ -36,6 +36,12 @@ internal object Parts {
         return if (site.isRanobe) Route.Novel(title, chapters, i) else Route.Reader(title, chapters, i)
     }
 
+    fun local(title: Title, target: Int): Route? {
+        val entry = OfflineStore.entries[title.id] ?: return null
+        val range = ShellPolicy.contiguous(entry.chapters.map { it.id }, entry.files.keys, target) ?: return null
+        return route(Site.RANOBE, title, entry.chapters.slice(range), emptyList(), target)
+    }
+
     fun open(hit: SearchHit, resume: Boolean) {
         require(hit.site in Discovery.sources(Site.current))
         if (hit.site != Site.current) {
@@ -47,14 +53,7 @@ internal object Parts {
         }
         val target = if (resume) saved(hit.site, hit.title) else null
         if (target != null && hit.site.isRanobe) {
-            val entry = OfflineStore.entries[hit.title.id]
-            if (entry != null) {
-                val range = ShellPolicy.contiguous(entry.chapters.map { it.id }, entry.files.keys, target)
-                if (range != null) {
-                    val local = entry.chapters.slice(range)
-                    route(hit.site, hit.title, local, emptyList(), target)?.let { Nav.push(it); return }
-                }
-            }
+            local(hit.title, target)?.let { Nav.push(it); return }
         }
         Nav.push(Route.Detail(hit.title, target))
     }

@@ -19,11 +19,12 @@ internal object BackupFormat {
         "reader.lh", "reader.margin", "reader.dim", "reader.warm")
     private val strings = setOf("set.platform", "set.theme", "manga.mode.default", "manga.anim",
         "novel.mode", "novel.anim", "off.limitGB", "off.overflow", "reader.theme", "fav.sort")
+    private val historyKeys = setOf("search.history", "catalog.recent.public", "catalog.recent.private")
     private val annotation = Regex("""search\.annotation\.(anime|manga|ranobe|hentai)\.[0-9]+""")
     private fun json(k: String) = annotation.matches(k) || k in media || k in objects || arrays.matches(k) ||
         (title.matches(k) && k.startsWith("manga.tprefs."))
     private fun supported(k: String) = json(k) || k in numbers || k in strings || k in bools ||
-        k == "search.history" || title.matches(k) || k.matches(Regex("""accent\.android\.(manga|anime|ranobe|hentai)"""))
+        k in historyKeys || title.matches(k) || k.matches(Regex("""accent\.android\.(manga|anime|ranobe|hentai)"""))
 
     data class Plan(val values: Map<String, Any>, val files: Map<String, ByteArray>,
                     val skipped: List<String>, val owner: String?, val date: Instant?)
@@ -129,7 +130,7 @@ internal object BackupFormat {
                     require(it.isFinite() && it in 0f..1000f)
                     if (key == "reader.font") require(it in 8f..100f)
                 }
-                key == "search.history" -> {
+                key in historyKeys -> {
                     require(v is List<*> && v.all { it is String })
                     JSONArray(v).toString()
                 }
@@ -186,7 +187,7 @@ internal object BackupFormat {
                 if (k in media) files.add(JSONObject(v as String).getString("file").also { require(safeName(it)) })
                 append("<key>${escape(k)}</key>")
                 when {
-                    k == "search.history" -> {
+                    k in historyKeys -> {
                         val a = JSONArray(v as String)
                         append("<array>")
                         for (i in 0 until a.length()) append("<string>${escape(a.getString(i))}</string>")

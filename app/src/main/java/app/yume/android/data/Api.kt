@@ -254,7 +254,7 @@ object Api {
     suspend fun people(session: Session, query: String, page: Int): Pair<List<NamedItem>, Boolean> {
         val root = rawRoot("/people", listOf("q" to query, "page" to page.toString(), "limit" to "35"), session)
         val rows = root.getJSONArray("data").objects()
-        val people = rows.mapNotNull { row ->
+        val people = rows.filter { Discovery.accepts(session.site, it) }.mapNotNull { row ->
             val id = J.int(row.opt("id")) ?: return@mapNotNull null
             val name = J.str(row.opt("rus_name")) ?: J.str(row.opt("name")) ?: return@mapNotNull null
             NamedItem(id, name, null, J.str(row.opt("slug_url")))
@@ -471,6 +471,7 @@ object Api {
             rawRoot(path, q(base), session)
         }
         val d = data.optJSONObject("data") ?: throw ApiException(0, "Нет данных о тайтле")
+        if (!Discovery.accepts(session.site, d)) throw ApiException(0, "Другой источник")
         return Title.fromJson(d) ?: throw ApiException(0, "Нет данных о тайтле")
     }
 

@@ -217,126 +217,130 @@ fun CatalogScreen() {
         }
     }
 
+    var randomError by remember(query, mode, model.applied) { mutableStateOf<String?>(null) }
     fun roll() {
         if (rolling) return
         rolling = true
+        randomError = null
+        val session = Sessions.current
+        val f = model.filter()
         scope.launch {
-            var pick: Title? = null
-            val f = CatalogModel.filter()
-            for (i in 0 until 3) {
-                if (pick != null) break
-                pick = try {
-                    Api.catalog(f, Random.nextInt(1, 26)).items.randomOrNull()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
+            try {
+                for (page in List(3) { Random.nextInt(2, 26) } + 1) {
+                    val pick = try {
+                        Api.catalog(f, page, session).items.randomOrNull()
+                    } catch (e: app.yume.android.data.ApiException) {
+                        if (e.code == 404 && page != 1) continue else throw e
+                    }
+                    session.checkCurrent()
+                    if (model.filter() != f || model.mode != mode) return@launch
+                    if (pick != null) {
+                        Nav.push(Route.Detail(pick))
+                        return@launch
+                    }
                 }
+                randomError = "Нет совпадений. Попробуйте другие фильтры."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                randomError = e.message ?: "Не удалось выбрать тайтл"
+            } finally {
+                rolling = false
             }
-            if (pick == null) {
-                pick = try {
-                    Api.catalog(f, 1).items.randomOrNull()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            rolling = false
-            pick?.let { Nav.push(Route.Detail(it)) }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (site == Site.HENTAI) "Приватный поиск" else if (universal) "Поиск" else site.title,
-                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (site == Site.HENTAI) "Приватный поиск" else if (universal) "Поиск" else site.title,
+                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (!universal) {
+                        TextButton(onClick = { roll() }, enabled = !rolling) {
+                            if (rolling) CircularProgressIndicator(Modifier.padding(2.dp)) else Text("Случайная")
+                        }
+                        val n = model.activeCount
+                        OutlinedButton(onClick = { showFilters = true }) { Text(if (n > 0) "Фильтры ($n)" else "Фильтры") }
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SearchMode.entries.toList()) { option ->
+                        val label = when (option) {
+                            SearchMode.ALL -> if (site == Site.HENTAI) "Только Хентай" else "Все три"
+                            SearchMode.CURRENT -> "Каталог · " + site.title
+                            else -> option.label
+                        }
+                        FilterChip(mode == option, {
+                            if (mode in listOf(SearchMode.NOTES, SearchMode.LIBRARY) &&
+                                option !in listOf(SearchMode.NOTES, SearchMode.LIBRARY)) model.query = ""
+                            model.mode = option
+                        }, { Text(label) })
+                    }
+                }
                 if (!universal) {
-                    TextButton(onClick = { roll() }, enabled = !rolling) {
-                        if (rolling) CircularProgressIndicator(Modifier.padding(2.dp)) else Text("Случайная")
+                    randomError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    val f = model.applied
+                    val labels = buildList {
+                        add(f.sort.label(site))
+                        if (f.hasYear) add(f.yearLabel + " · только с датой")
+                        fun group(ids: Set<Int>, values: List<NamedItem>, name: String) {
+                            ids.forEach { id -> add(values.find { it.id == id }?.title ?: "$name #$id") }
+                        }
+                        group(f.genres, model.options.genres, "Жанр")
+                        group(f.tags, model.options.tags, "Тег")
+                        group(f.types, model.options.types, "Тип")
+                        group(f.statuses, model.options.statuses, "Статус")
                     }
-                    val n = model.activeCount
-                    OutlinedButton(onClick = { showFilters = true }) { Text(if (n > 0) "Фильтры ($n)" else "Фильтры") }
-                }
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(SearchMode.entries.toList()) { option ->
-                    val label = when (option) {
-                        SearchMode.ALL -> if (site == Site.HENTAI) "Только Хентай" else "Все три"
-                        SearchMode.CURRENT -> "Каталог · " + site.title
-                        else -> option.label
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(labels) { Pill(it) }
                     }
-                    FilterChip(mode == option, {
-                        if (mode in listOf(SearchMode.NOTES, SearchMode.LIBRARY) &&
-                            option !in listOf(SearchMode.NOTES, SearchMode.LIBRARY)) model.query = ""
-                        model.mode = option
-                    }, { Text(label) })
                 }
             }
-            if (!universal) {
-                val f = model.applied
-                val labels = buildList {
-                    add(f.sort.label(site))
-                    if (f.hasYear) add(f.yearLabel + " · только с датой")
-                    fun group(ids: Set<Int>, values: List<NamedItem>, name: String) {
-                        ids.forEach { id -> add(values.find { it.id == id }?.title ?: "$name #$id") }
+            if (universal) UniversalResults(query, mode, revision) else LazyVerticalGrid(
+                columns = GridCells.Adaptive(110.dp),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 146.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                val err = CatalogModel.error
+                if (err != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        CenterMessage(err, retryText = "Повторить", onRetry = { scope.launch { CatalogModel.loadMore() } })
                     }
-                    group(f.genres, model.options.genres, "Жанр")
-                    group(f.tags, model.options.tags, "Тег")
-                    group(f.types, model.options.types, "Тип")
-                    group(f.statuses, model.options.statuses, "Статус")
+                } else if (CatalogModel.items.isEmpty() && !CatalogModel.loading) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("Ничего не найдено") }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(labels) { Pill(it) }
+
+                items(CatalogModel.items, key = { it.id }) { t ->
+                    Column {
+                        GridCard(t, onClick = { Nav.push(Route.Detail(t)) })
+                        if (Parts.saved(site, t) != null) ResumeAction(SearchHit(site, t))
+                    }
                 }
-            }
-        }
-    if (universal) UniversalResults(query, mode, revision) else LazyVerticalGrid(
-        columns = GridCells.Adaptive(110.dp),
-        state = gridState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 146.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        val err = CatalogModel.error
-        if (err != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                CenterMessage(err, retryText = "Повторить", onRetry = { scope.launch { CatalogModel.loadMore() } })
-            }
-        } else if (CatalogModel.items.isEmpty() && !CatalogModel.loading) {
-            item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("Ничего не найдено") }
-        }
 
-        items(CatalogModel.items, key = { it.id }) { t ->
-            Column {
-                GridCard(t, onClick = { Nav.push(Route.Detail(t)) })
-                if (Parts.saved(site, t) != null) ResumeAction(SearchHit(site, t))
-            }
-        }
-
-        if (CatalogModel.loading) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
+                if (CatalogModel.loading) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                        }
+                    }
                 }
             }
-        }
-    }
 
-    }
-    BottomSearch(
-        Modifier.align(Alignment.BottomCenter),
-        onSubmit = {
-            if (mode != SearchMode.NOTES && mode != SearchMode.LIBRARY) SearchHistory.add(query)
-            revision++
-        },
-        onPickHistory = { q ->
-            CatalogModel.query = q
-        },
-    )
+        }
+        BottomSearch(
+            Modifier.align(Alignment.BottomCenter),
+            onSubmit = {
+                if (mode != SearchMode.NOTES && mode != SearchMode.LIBRARY) SearchHistory.add(query)
+                revision++
+            },
+            onPickHistory = { q ->
+                CatalogModel.query = q
+            },
+        )
     }
 
     if (showFilters) FilterSheet({ showFilters = false }) { model.applyFilter(it); revision++; showFilters = false }
@@ -462,6 +466,15 @@ private fun FilterSheet(onDismiss: () -> Unit, apply: (CatalogFilter) -> Unit) {
                 }
             }
 
+            if (!CatalogModel.optionsLoading && !CatalogModel.options.isEmpty) {
+                val missing = listOfNotNull(
+                    "типы".takeIf { CatalogModel.options.types.isEmpty() },
+                    "статусы".takeIf { CatalogModel.options.statuses.isEmpty() },
+                    "жанры".takeIf { CatalogModel.options.genres.isEmpty() },
+                    "теги".takeIf { CatalogModel.options.tags.isEmpty() },
+                )
+                if (missing.isNotEmpty()) Text("Источник не предоставил " + missing.joinToString() + ". Можно сбросить прежний выбор.")
+            }
             OptionBlock("Тип", "types", CatalogModel.options.types, draft.types, ::toggle)
             OptionBlock("Статус", "statuses", CatalogModel.options.statuses, draft.statuses, ::toggle)
             OptionBlock("Жанры", "genres", CatalogModel.options.genres, draft.genres, ::toggle)
