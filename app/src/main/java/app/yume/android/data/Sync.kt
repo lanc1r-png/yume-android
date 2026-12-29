@@ -220,7 +220,7 @@ object SiteFolders {
 /** Списки на сайте → «Избранное» и статусы. Не чаще раза в полчаса; по запросу — сразу. */
 object SiteListSync {
     fun reset() { lastError.clear(); syncing = false }
-    private val running = ConcurrentHashMap<String, Boolean>()
+    private val running = ConcurrentHashMap<Pair<Session, Site>, Boolean>()
     val lastError = ConcurrentHashMap<String, String>()
     var syncing by mutableStateOf(false)
         private set
@@ -237,7 +237,7 @@ object SiteListSync {
 
     private suspend fun sync(session: Session, site: Site, force: Boolean) {
         session.checkCurrent()
-        val lock = session.owner + ":" + site.key + ":" + System.identityHashCode(session)
+        val lock = session to site
         if (running.putIfAbsent(lock, true) != null) return
         try {
             val uid = AuthStore.user?.id ?: return
@@ -286,6 +286,7 @@ object SiteListSync {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            session.checkCurrent()
             lastError[site.key] = e.message ?: "ошибка синхронизации"
         } finally {
             running.remove(lock)

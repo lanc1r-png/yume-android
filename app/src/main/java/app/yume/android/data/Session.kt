@@ -1,7 +1,11 @@
 package app.yume.android.data
 
-import androidx.compose.runtime.*
-import app.yume.android.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import app.yume.android.Nav
+import app.yume.android.Prefs
+import app.yume.android.Router
 import app.yume.android.ui.CatalogModel
 import app.yume.android.ui.HomeModel
 import kotlinx.coroutines.*
@@ -28,7 +32,7 @@ object Sessions {
     var generation by mutableIntStateOf(0)
         private set
 
-    fun start(owner: String, access: String?) {
+    internal fun start(owner: String, access: String?) {
         KV.select(Session.storageName(owner))
         Prefs.reload()
         current = Session(owner, Site.current, access)
@@ -42,7 +46,7 @@ object Sessions {
         reload()
     }
 
-    fun reload() {
+    private fun reload() {
         Nav.stack.clear()
         Router.pendingQuery = null
         Router.pendingSort = null

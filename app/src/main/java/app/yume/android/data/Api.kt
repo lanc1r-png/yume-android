@@ -2,8 +2,11 @@ package app.yume.android.data
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -17,10 +20,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class ApiException(val code: Int, val body: String, val retryAfter: String? = null) : Exception(
-    if (code >= 500 || body.trimStart().startsWith("<")) {
+    if (code == 429) {
+        "Сайт просит подождать. Повторите попытку позже."
+    } else if (code >= 500 || body.trimStart().startsWith("<")) {
         "Сайт сейчас не отвечает (ошибка $code). Попробуйте позже."
-    } else if (code == 429) {
-        "Сайт просит подождать. Попробуйте через минуту."
     } else {
         "Сервер вернул ошибку $code: $body"
     },
@@ -221,13 +224,14 @@ object Api {
 
     // ---- Каталог ----
 
-    suspend fun catalog(f: CatalogFilter, page: Int): CatalogPage {
-        val site = (coroutineContext[Session] ?: Sessions.current).site
+    suspend fun catalog(f: CatalogFilter, page: Int, operation: Session? = null): CatalogPage {
+        val session = operation ?: coroutineContext[Session] ?: Sessions.current
+        val site = session.site
         var lastError: Throwable = IllegalStateException("Не удалось загрузить каталог")
         for (sort in f.sort.aliasesFor(site)) {
             for (withSite in listOf(true, false)) {
                 try {
-                    return fetchCatalog(site, f, page, withSite, sort)
+                    return fetchCatalog(session, f, page, withSite, sort)
                 } catch (e: ApiException) {
                     if (e.code == 422 || e.code == 400) lastError = e else throw e
                 }
@@ -236,7 +240,8 @@ object Api {
         throw lastError
     }
 
-    private suspend fun fetchCatalog(site: Site, f: CatalogFilter, page: Int, withSite: Boolean, sort: String): CatalogPage {
+    private suspend fun fetchCatalog(session: Session, f: CatalogFilter, page: Int, withSite: Boolean, sort: String): CatalogPage {
+        val site = session.site
         val q = ArrayList<Pair<String, String>>()
         q.add("page" to page.toString())
         q.add("sort_by" to sort)
@@ -248,7 +253,7 @@ object Api {
         for (id in f.tags.sorted()) q.add("tags[]" to id.toString())
         for (id in f.types.sorted()) q.add("types[]" to id.toString())
         for (id in f.statuses.sorted()) q.add("status[]" to id.toString())
-        val root = J.parse(raw(site.apiPath, q, site = site)) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
+        val root = rawRoot(site.apiPath, q, session)
         val items = root.optJSONArray("data").objects().mapNotNull { Title.fromJson(it) }
         val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
         return CatalogPage(items, hasNext)
@@ -295,7 +300,8 @@ object Api {
     private val authorKnown = HashMap<String, String>()
 
     private suspend fun listRun(extra: List<Pair<String, String>>, page: Int): CatalogPage {
-        val site = (coroutineContext[Session] ?: Sessions.current).site
+        val session = coroutineContext[Session] ?: Sessions.current
+        val site = session.site
         for (withSite in listOf(true, false)) {
             val q = ArrayList<Pair<String, String>>()
             q.add("page" to page.toString())
@@ -304,7 +310,7 @@ object Api {
             q.addAll(extra)
             if (withSite) q.add("site_id[]" to site.id)
             try {
-                val root = J.parse(raw(site.apiPath, q, site = site)) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
+                val root = rawRoot(site.apiPath, q, session)
                 val items = root.optJSONArray("data").objects().mapNotNull { Title.fromJson(it) }
                 val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
                 return CatalogPage(items, hasNext)

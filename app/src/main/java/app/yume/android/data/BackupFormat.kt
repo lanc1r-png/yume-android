@@ -9,7 +9,7 @@ internal object BackupFormat {
     val media = setOf("profile.header", "profile.avatar")
     private val arrays = Regex("""(favorites|history)(\.(manga|novels|hentai))?\.v1|(?:bookmarks|highlights|friends\.local)\.v1""")
     private val objects = setOf("read.v1", "readlast.v1", "progress.v1", "activity.v1", "favmeta.v1",
-        "fav.names.v1", "profile.folderStyles")
+        "fav.names.v1") + setOf("anime","manga","ranobe","hentai").map { "profile.folderStyles.$it" }
     private val title = Regex("""manga\.(tprefs|mode)\.(manga|hentai)\.[0-9]+""")
     private val bools = setOf("set.keepAwake", "set.android.reduceMotion", "set.resume", "set.autoNext",
         "set.kodikDirect", "off.wifi", "off.prefetch", "set.haptics", "set.glass", "manga.autobg",
@@ -31,10 +31,34 @@ internal object BackupFormat {
         s.none { it.isISOControl() || it == '/' || it == '\\' }
 
     private fun validate(k: String, text: String) {
+        // Bound nesting before the recursive platform JSON parser sees external input.
+        var quoted = false
+        var escaped = false
+        var depth = 0
+        for (c in text.trim()) {
+            when {
+                escaped -> escaped = false
+                quoted && c == '\\' -> escaped = true
+                c == '"' -> quoted = !quoted
+                !quoted && (c == '[' || c == '{') -> require(++depth <= 32)
+                !quoted && (c == ']' || c == '}') -> require(--depth >= 0)
+                !quoted && depth == 0 -> require(c.isWhitespace())
+            }
+        }
+        require(depth == 0 && !quoted)
+        val parser = org.json.JSONTokener(text)
+        val root = parser.nextValue()
+        require(parser.nextClean() == 0.toChar())
         if (arrays.matches(k)) {
-            val a = JSONArray(text)
+            val a = root as JSONArray
+            val ids = mutableSetOf<Int>()
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
+                if (k.startsWith("favorites") || k.startsWith("history")) {
+                    val title = if (k.startsWith("history")) o.getJSONObject("anime") else o
+                    val id = title.get("id") as Int
+                    require(id > 0 && ids.add(id))
+                }
                 requireNotNull(when {
                     k.startsWith("favorites") -> Title.fromJson(o)
                     k.startsWith("history") -> HistoryItem.from(o)
@@ -45,7 +69,7 @@ internal object BackupFormat {
             }
             return
         }
-        val o = JSONObject(text)
+        val o = root as JSONObject
         when {
             k in media -> {
                 require(safeName(o.get("file") as String))
@@ -117,7 +141,12 @@ internal object BackupFormat {
         val used = mutableSetOf<String>()
         for (key in media) {
             val name = (values[key] as String?)?.let { JSONObject(it).getString("file") }
-            if (name != null && files.containsKey(name)) used.add(name)
+            if (name != null && files.containsKey(name)) {
+                val mediaBytes = files.getValue(name)
+                val kind = JSONObject(values.getValue(key) as String).getString("kind")
+                if (kind == "gif") require(mediaBytes.take(6).toByteArray().decodeToString() in setOf("GIF87a", "GIF89a"))
+                used.add(name)
+            }
             else {
                 if (values.remove(key) != null) skipped.add(key)
                 if (values.remove("$key.on") != null) skipped.add("$key.on")

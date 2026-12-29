@@ -62,8 +62,8 @@ object HomeModel {
     private var popularPage = 1
     var popularHasNext by mutableStateOf(true)
 
-    private suspend fun fetch(sort: Sort, page: Int = 1): CatalogPage? = try {
-        Api.catalog(CatalogFilter(sort = sort), page)
+    private suspend fun fetch(session: app.yume.android.data.Session, sort: Sort, page: Int = 1): CatalogPage? = try {
+        Api.catalog(CatalogFilter(sort = sort), page, session)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -97,7 +97,7 @@ object HomeModel {
     }.getOrDefault(emptyList())
 
     private suspend fun refresh(sort: Sort, session: app.yume.android.data.Session): CatalogPage? {
-        val page = fetch(sort)?.takeIf { it.items.isNotEmpty() } ?: return null
+        val page = fetch(session, sort)?.takeIf { it.items.isNotEmpty() } ?: return null
         session.checkCurrent()
         val items = org.json.JSONArray(page.items.map { it.toJson() })
         val value = org.json.JSONObject().put("items", items).put("day", today())
@@ -142,6 +142,7 @@ object HomeModel {
                     },
                 )
                 jobs.forEach { it.join() }
+                session.checkCurrent()
                 error = if (fresh.isEmpty() && popular.isEmpty() && newest.isEmpty() && top.isEmpty()) {
                     "Не удалось загрузить данные. Проверьте соединение."
                 } else {
@@ -158,7 +159,7 @@ object HomeModel {
         val session = app.yume.android.data.Sessions.current
         loadingMore = true
         try {
-            val r = fetch(Sort.VIEWS, popularPage + 1)
+            val r = fetch(session, Sort.VIEWS, popularPage + 1)
             if (r != null) {
                 val known = popular.map { it.id }.toSet()
                 popular = popular + r.items.filter { it.id !in known }

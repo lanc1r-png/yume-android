@@ -143,7 +143,7 @@ object ProfileLook {
 object FolderStyles {
     data class Style(val hex: String? = null, val emoji: String? = null)
 
-    private const val KEY = "profile.folderStyles"
+    private val KEY get() = "profile.folderStyles." + Sessions.current.site.key
     private var items by mutableStateOf<Map<Int, Style>>(emptyMap())
 
     fun load() {

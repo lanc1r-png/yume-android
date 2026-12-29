@@ -120,7 +120,7 @@ object FavUpdater {
 
     fun refresh(list: List<Title>, force: Boolean) {
         if (running) return
-        val site = Site.current
+        val session = Sessions.current
         // только то, что читаешь (и добавленное без статуса)
         val todo = list.filter { t ->
             val st = FavMetaStore.status(t)
@@ -129,14 +129,16 @@ object FavUpdater {
         if (todo.isEmpty()) return
         running = true
         checking = true
-        val session = Sessions.current
         session.background.launch {
             try {
                 for (chunk in todo.chunked(4)) {
                     val res = coroutineScope {
                         chunk.map { t -> async { val r = Api.updateInfo(t.slugUrl, session); Triple(t, r.first, r.second) } }.awaitAll()
                     }
-                    if (Site.current == site) kotlinx.coroutines.withContext(Dispatchers.Main) { session.checkCurrent(); FavMetaStore.applyBatch(res.filter { it.second != null || it.third != null }) }
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        session.checkCurrent()
+                        FavMetaStore.applyBatch(res.filter { it.second != null || it.third != null })
+                    }
                 }
             } finally {
                 if (session === Sessions.current) { running = false; checking = false }

@@ -37,7 +37,24 @@ class Storage03Test {
             Prefs.selectPlatform("hentai")
             assertFalse(FavoritesStore.contains(title))
             assertFalse(MangaTitlePrefs.load(Sessions.current, title.id).enabled)
+            val arriving = Sessions.current
+            val ready = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val late = arriving.background.launch {
+                withContext(NonCancellable) {
+                    ready.complete(Unit)
+                    release.await()
+                    arriving.checkCurrent()
+                    FavoritesStore.toggle(title)
+                }
+            }
+            ready.await()
             Sessions.switch("user-2", null)
+            release.complete(Unit)
+            withTimeout(5000) { late.join() }
+            assertTrue(late.isCancelled)
+            Prefs.selectPlatform("hentai")
+            assertFalse(FavoritesStore.contains(title))
             Prefs.selectPlatform("manga")
             assertThrows(CancellationException::class.java) { MangaTitlePrefs().save(old, title.id) }
             assertFalse(FavoritesStore.contains(title))

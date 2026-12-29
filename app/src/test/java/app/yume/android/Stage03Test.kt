@@ -34,7 +34,9 @@ class Stage03Test {
     @Test fun malformedNeverReachesWrite() {
         for (bad in listOf(xml().dropLast(16), xml().replace("<integer>1", "<integer>2"),
             xml().replace("<true/>", "<string>true</string>"), xml().replace("avatar.gif", "../file"),
-            xml().replace("ZmFrZQ==", "broken").replace("<data>", "<data>!"),
+            xml().replace("<data>", "<data>!"),
+            xml().replace("W3siaWQiOjQyfV0=", Base64.getEncoder().encodeToString("[]garbage".toByteArray())),
+            xml().replace("R0lGODlh", "AAAAAAAA"),
             xml().replace("<key>version</key>", "<key>app</key>"))) {
             assertTrue(runCatching { BackupFormat.inspect(bad.toByteArray(), "guest") }.isFailure)
         }
@@ -68,6 +70,24 @@ class Stage03Test {
         assertEquals(9000L, retryMillis("9", 0, 1))
         assertEquals(8000L, retryMillis("Thu, 1 Jan 1970 00:00:09 GMT", 1000, 1))
         assertEquals(1234L, retryMillis("bad", 0, 1234))
+    }
+
+    @Test fun foregroundCanRunAlongsideSaturatedBackground() = runBlocking {
+        val requests = Requests()
+        val release = CompletableDeferred<Unit>()
+        var running = 0
+        val checks = List(4) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                requests.attempt(true) { running++; release.await(); "done" }
+            }
+        }
+        try {
+            assertEquals(2, running)
+            assertEquals("reader", withTimeout(1000) { requests.attempt(false) { "reader" } })
+        } finally {
+            release.complete(Unit)
+            checks.joinAll()
+        }
     }
 
     @Test fun oneFlightAndCancellation() = runBlocking {

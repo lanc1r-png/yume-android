@@ -185,7 +185,7 @@ object OfflineStore {
 
     fun init(ctx: Context) {
         entries.clear()
-        val dir = File(ctx.filesDir, "Offline/${Sessions.current.owner}" )
+        val dir = File(ctx.filesDir, "Offline/${Sessions.current.owner}")
         dir.mkdirs()
         root = dir
         try {

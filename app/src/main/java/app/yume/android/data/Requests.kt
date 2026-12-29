@@ -27,10 +27,7 @@ internal class Requests {
         val id = key ?: Any() // mutations are never coalesced
         val flight = synchronized(flights) {
             flights.getOrPut(id) {
-                Flight(scope.async(start = CoroutineStart.LAZY) {
-                    // Run the retry loop outside the transport permits.
-                    work()
-                })
+                Flight(scope.async(start = CoroutineStart.LAZY) { work() })
             }.also { it.readers++ }
         }
         try {

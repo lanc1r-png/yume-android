@@ -59,19 +59,6 @@ object KV {
 
     fun all(): Map<String, Any?> = sp.all
 
-    fun putAny(key: String, v: Any?) {
-        val e = sp.edit()
-        when (v) {
-            is String -> e.putString(key, v)
-            is Boolean -> e.putBoolean(key, v)
-            is Int -> e.putInt(key, v)
-            is Long -> e.putLong(key, v)
-            is Float -> e.putFloat(key, v)
-            is Double -> e.putFloat(key, v.toFloat())
-            else -> {}
-        }
-        e.apply()
-    }
 }
 
 class TitleList(private val key: String) {
