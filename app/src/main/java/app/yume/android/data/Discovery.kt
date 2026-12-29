@@ -13,7 +13,8 @@ internal object Discovery {
         if (row.has("site_id") && J.int(row.opt("site_id")) != site.id.toInt()) return false
         if (!row.has("site_ids")) return true
         val ids = row.optJSONArray("site_ids") ?: return false
-        return (0 until ids.length()).any { J.int(ids.opt(it)) == site.id.toInt() }
+        val sites = (0 until ids.length()).mapNotNull { J.int(ids.opt(it)) }
+        return site.id.toInt() in sites && (site == Site.HENTAI || Site.HENTAI.id.toInt() !in sites)
     }
 
     fun noteSource(key: Int): Pair<Site, Int>? = when {
@@ -25,7 +26,7 @@ internal object Discovery {
 
     private const val en = "qwertyuiop[]asdfghjkl;'zxcvbnm,."
     private const val ru = "йцукенгшщзхъфывапролджэячсмитьбю"
-    private val alphabet = "абвгдежзийклмнопрстуфхцчшщъыьэюя".zip(
+    private val alphabet = "абвгдежзийклмнопрстуфхцчшщъыьэюя".toList().zip(
         "a b v g d e zh z i y k l m n o p r s t u f kh ts ch sh shch ' y ' e yu ya".split(" ")
     ).toMap()
     private val spaces = Regex("[^\\p{L}\\p{N}]+")
@@ -41,6 +42,21 @@ internal object Discovery {
         return buildString {
             for (c in input) append(to.getOrNull(from.indexOf(c)) ?: c)
         }.takeIf { it != input }
+    }
+
+    private val translit = alphabet.entries.filter { it.value != "'" }.sortedByDescending { it.value.length }
+    fun cyrillic(query: String): String? {
+        if (query.none { it in 'a'..'z' }) return null
+        val result = StringBuilder()
+        var index = 0
+        while (index < query.length) {
+            val entry = translit.firstOrNull { query.startsWith(it.value, index) }
+            if (entry == null) result.append(query[index++]) else {
+                result.append(entry.key)
+                index += entry.value.length
+            }
+        }
+        return result.toString()
     }
 
     // One insertion, deletion, substitution or adjacent transposition, in linear time.
@@ -81,7 +97,7 @@ internal object Discovery {
             val known = local + listOf("Наруто", "Ван-Пис", "Блич", "Тетрадь смерти", "Берсерк", "Атака титанов")
             val closest = known.asSequence().filter { it.length <= 100 && normalize(it) != query }
                 .map { it to score(it) }.filter { it.second >= 45 }.maxByOrNull { it.second }?.first
-            return listOfNotNull(closest, keyboard(query), latin(query))
+            return listOfNotNull(closest, keyboard(query), latin(query), cyrillic(query))
                 .distinctBy(::normalize).filter { normalize(it) != query }.take(3)
         }
     }
@@ -165,6 +181,11 @@ internal object LibrarySearch {
                 if (k != annotationKey(site, t.id)) return@runCatching
                 include(t)
                 notes.getOrPut(site to t.id) { mutableListOf() }.add(obj.getString("text"))
+            }
+            // Imported bookmarks may outlive the 30-entry history. Keep their text searchable.
+            for ((ref, _) in notes) if (ref.first == site && ref.second !in titles) {
+                val stub = JSONObject().put("id", ref.second).put("name", "Тайтл №" + ref.second)
+                Title.fromJson(stub)?.let(::include)
             }
             titles.values.map { SearchHit(site, it, notes[site to it.id].orEmpty().joinToString(" · ")) }
         }

@@ -190,36 +190,37 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                             MaterialTheme.colorScheme.surfaceContainer,
                         ))).padding(16.dp),
                 ) {
-                val stacked = maxWidth < 280.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.35f
-                val cover: @Composable () -> Unit = {
-                    RemoteImage(t.coverLarge, Modifier.width(106.dp).height(159.dp).clip(RoundedCornerShape(16.dp)))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (!stacked) cover()
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (stacked) cover()
-                        Text(site.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text(t.displayTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        t.name?.takeIf { it != t.displayTitle }?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            app.yume.android.data.CatalogSettings.yearOf(t)?.let { Pill(it.toString()) }
-                            t.status?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
-                            t.type?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
-                            t.ageRestriction?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
-                            t.rateAvg?.let { Pill("★ $it") }
-                            if (chapters.isNotEmpty()) Pill("${chapters.size} гл.")
-                            if (episodes.isNotEmpty()) Pill("${episodes.size} сер.")
+                    val stacked = maxWidth < 280.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.35f
+                    val cover: @Composable () -> Unit = {
+                        RemoteImage(t.coverLarge, Modifier.width(106.dp).height(159.dp).clip(RoundedCornerShape(16.dp)))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (!stacked) cover()
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (stacked) cover()
+                            Text(site.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(t.displayTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            t.name?.takeIf { it != t.displayTitle }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                app.yume.android.data.CatalogSettings.yearOf(t)?.let { Pill(it.toString()) }
+                                t.status?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
+                                t.type?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
+                                t.ageRestriction?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
+                                t.rateAvg?.let { Pill("★ $it") }
+                                if (chapters.isNotEmpty()) Pill("${chapters.size} гл.")
+                                if (episodes.isNotEmpty()) Pill("${episodes.size} сер.")
+                            }
                         }
                     }
                 }
             }
-
-            }
             if (ready) {
                 item {
-                    val resume = Parts.route(site, t, chapters, episodes, saved)
+                    val resume = remember(site, t, chapters, episodes, saved) {
+                        Parts.route(site, t, chapters, episodes, saved)
+                    }
                     if (saved != null && resume != null) {
                         ResumeAction(app.yume.android.data.SearchHit(site, t)) { Nav.push(resume) }
                     } else if (saved == null && resume != null) {
