@@ -419,6 +419,7 @@ object Stores {
         HistoryStore.load()
         ProgressStore.load()
         FavMetaStore.load()
+        FavUpdater.reset()
         LocalFriends.load()
         BookmarkStore.load()
         HighlightStore.load()

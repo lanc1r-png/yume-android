@@ -53,7 +53,6 @@ object Sessions {
         HomeModel.reset()
         CatalogModel.reset()
         RequestLog.items.clear()
-        FavUpdater.reset()
         SiteListSync.reset()
         DownloadManager.reset()
         Stores.loadAll()

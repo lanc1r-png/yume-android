@@ -446,17 +446,16 @@ object Api {
         return Similar(sim, lists[1].filter { it.id !in simIds }, notes.joinToString("; "))
     }
 
-    /** Число серий или глав и дата последнего выхода (поля ищем по смыслу имени). */
-    suspend fun updateInfo(slug: String?, session: Session): Pair<Int?, Long?> {
-        if (slug.isNullOrEmpty()) return null to null
-        val root = try {
-            J.parse(raw(session.site.apiPath + "/" + slug, operation = session))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        } ?: return null to null
-        return FavUpdate.parse(root)
+    internal suspend fun partSnapshot(session: Session, title: Title): PartSnapshot {
+        val anime = session.site.isAnime
+        val path = if (anime) "/episodes" else "/manga/" + requireNotNull(title.slugUrl?.takeIf { it.isNotBlank() }) + "/chapters"
+        return ReleaseScan.collect(session.site, title.id) { page ->
+            val query = buildList {
+                if (anime) add("anime_id" to title.id.toString())
+                if (page > 1) add("page" to page.toString())
+            }
+            rawRoot(path, query, session)
+        }
     }
 
     suspend fun details(slug: String): Title {

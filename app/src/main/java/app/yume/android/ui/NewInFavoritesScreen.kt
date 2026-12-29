@@ -60,7 +60,9 @@ fun agoText(sec2001: Double): String {
 fun NewInFavoritesScreen(onClose: () -> Unit) {
     val unit = if (Site.current.isBook) "гл." else "сер."
     val favs = FavoritesStore.items.toList()
-    LaunchedEffect(Unit) { FavUpdater.refresh(favs, true) }
+    LaunchedEffect(Unit) { FavUpdater.refreshIfDue() }
+    val failed = favs.filter { FavUpdater.state(it).failed != null }
+    val checked = favs.count { FavUpdater.state(it).checked != null }
     val now = System.currentTimeMillis() / 1000.0 - 978307200.0
     val fresh = favs.filter { FavMetaStore.newCount(it) > 0 }.sortedByDescending { FavMetaStore.updateDate(it) ?: 0.0 }
     val recent = favs.filter { t ->
@@ -81,8 +83,7 @@ fun NewInFavoritesScreen(onClose: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (n > 0) {
                         Text(
-                            "+$n $unit", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 8.dp, vertical = 3.dp),
+                            "Новых частей · $n $unit", style = MaterialTheme.typography.labelMedium,
                         )
                     }
                     FavMetaStore.updateDate(t)?.let { Text(agoText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -99,12 +100,42 @@ fun NewInFavoritesScreen(onClose: () -> Unit) {
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(if (fresh.isEmpty()) "Всё просмотрено" else "Новое в ${fresh.size} тайтлах", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    val last = KV.getString("new.lastVisit", null)?.toLongOrNull()
+                    Text(when {
+                        FavUpdater.checking -> "Проверяю избранное…"
+                        failed.isNotEmpty() -> "Проверка завершена частично"
+                        checked < favs.size -> "Проверка не закончена"
+                        fresh.isEmpty() -> "Новых частей нет"
+                        else -> "Новое в " + fresh.size + " тайтлах"
+                    }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    val last = KV.getString("new.lastVisit." + Site.current.key, null)?.toLongOrNull()
                     Text(
-                        if (last != null) "Отмечено: ${agoText((last / 1000.0) - 978307200.0)}" else if (FavUpdater.checking) "Проверяю…" else "Избранное проверяется само",
+                        if (failed.isNotEmpty()) "Не удалось проверить " + failed.size + ". Сохранены предыдущие результаты."
+                        else if (last != null) "Отмечено: " + agoText((last / 1000.0) - 978307200.0)
+                        else "При первой проверке запоминаем доступные части.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (favs.isNotEmpty()) OutlinedButton(
+                        enabled = !FavUpdater.checking,
+                        onClick = {
+                            when {
+                                failed.isNotEmpty() -> FavUpdater.retryFailed()
+                                checked < favs.size -> FavUpdater.refreshIfDue()
+                                else -> FavUpdater.checkAll()
+                            }
+                        },
+                    ) {
+                        Text(when {
+                            failed.isNotEmpty() -> "Повторить ошибки"
+                            checked < favs.size -> "Продолжить проверку"
+                            else -> "Проверить все заново"
+                        })
+                    }
+                }
+            }
+            if (failed.isNotEmpty()) {
+                item { Text("Не проверены", style = MaterialTheme.typography.titleMedium) }
+                items(failed, key = { "failed-" + it.id }) { t ->
+                    Text(t.displayTitle, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             if (fresh.isNotEmpty()) {
@@ -116,7 +147,7 @@ fun NewInFavoritesScreen(onClose: () -> Unit) {
                 item { Text("НЕДАВНО ОБНОВЛЯЛИСЬ", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(recent, key = { "r${it.id}" }) { Row2(it) }
             }
-            if (fresh.isEmpty() && recent.isEmpty()) {
+            if (!FavUpdater.checking && failed.isEmpty() && fresh.isEmpty() && recent.isEmpty()) {
                 item { CenterMessage("Пока ничего нового. Откройте экран позже: проверка идёт сама.", Modifier.padding(top = 30.dp)) }
             }
         }

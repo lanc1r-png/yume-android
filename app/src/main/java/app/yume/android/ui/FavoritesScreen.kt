@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -85,13 +84,12 @@ private fun FavChip(text: String, on: Boolean, dot: Color?, onClick: () -> Unit,
 @Composable
 private fun FavCard(t: Title, site: Site, onClick: () -> Unit) {
     val st = FavMetaStore.status(t)
-    val newCount = FavMetaStore.newCount(t)
-    val meta = FavMetaStore.meta(t)
+    val count = FavMetaStore.count(t)
     val hist = HistoryStore.items.firstOrNull { it.title.id == t.id }
     val subtitle = hist?.chapterTitle?.takeIf { it.isNotEmpty() }
-        ?: meta?.count?.takeIf { it > 0 }?.let { if (site.isBook) "$it гл." else "$it эп." }
+        ?: count?.takeIf { it > 0 }?.let { if (site.isBook) "$it гл." else "$it эп." }
     val progress = if (site.isBook) {
-        val total = meta?.count ?: 0
+        val total = count ?: 0
         val done = ReadStore.read[t.readKey.toString()]?.size ?: 0
         if (total > 0 && done > 0) minOf(1f, done.toFloat() / total) else null
     } else null
@@ -104,11 +102,6 @@ private fun FavCard(t: Title, site: Site, onClick: () -> Unit) {
                     Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp).clip(CircleShape).background(Color(st.color)),
                     contentAlignment = Alignment.Center,
                 ) { Text(st.title(site.isBook).take(1), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-            }
-            if (newCount > 0) {
-                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 7.dp, vertical = 2.dp)) {
-                    Text("+$newCount", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
             }
             progress?.let {
                 LinearProgressIndicator(progress = { it }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp))
@@ -146,7 +139,7 @@ fun FavoritesScreen() {
 
     LaunchedEffect(site) {
         SiteListSync.syncAll()
-        FavUpdater.refresh(FavoritesStore.items.toList(), false)
+        FavUpdater.refreshIfDue()
     }
 
     val filtered = when {
@@ -164,7 +157,7 @@ fun FavoritesScreen() {
         FavSort.TITLE -> filtered.sortedBy { it.displayTitle.lowercase() }
         FavSort.RATING -> filtered.sortedByDescending { it.rateAvg?.toDoubleOrNull() ?: 0.0 }
     }
-    val hasNew = FavMetaStore.totalNew(all) > 0
+
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(110.dp),
@@ -177,8 +170,8 @@ fun FavoritesScreen() {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Избранное", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
-                    IconButton(onClick = { Nav.push(Route.NewInFavorites()) }) {
-                        Icon(Icons.Filled.Notifications, "Новое", tint = if (hasNew) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.TextButton(onClick = { Nav.push(Route.NewInFavorites()) }) {
+                        Text("Обновления")
                     }
                     Box {
                         IconButton(onClick = { sortMenu = true }) { Icon(Icons.Filled.MoreVert, "Сортировка") }
