@@ -57,8 +57,18 @@ data class CatalogFilter(
     val tags: Set<Int> = emptySet(),
     val types: Set<Int> = emptySet(),
     val statuses: Set<Int> = emptySet(),
+    val from: Int? = null,
+    val to: Int? = null,
 ) {
-    val activeCount: Int get() = genres.size + tags.size + types.size + statuses.size
+    val hasYear get() = from != null || to != null
+    val yearLabel get() = when {
+        !hasYear -> "Любой год"
+        from == to -> from.toString()
+        from == null -> "До $to"
+        to == null -> "С $from"
+        else -> "$from–$to"
+    }
+    val activeCount: Int get() = genres.size + tags.size + types.size + statuses.size + if (hasYear) 1 else 0
 }
 
 data class FilterOptions(
@@ -237,7 +247,35 @@ object Api {
                 }
             }
         }
+        if (f.activeCount > 0) error("Источник отклонил фильтры. Измените выбор или сбросьте его.")
         throw lastError
+    }
+
+    suspend fun people(session: Session, query: String, page: Int): Pair<List<NamedItem>, Boolean> {
+        val root = rawRoot("/people", listOf("q" to query, "page" to page.toString(), "limit" to "35"), session)
+        val rows = root.getJSONArray("data").objects()
+        val people = rows.mapNotNull { row ->
+            val id = J.int(row.opt("id")) ?: return@mapNotNull null
+            val name = J.str(row.opt("rus_name")) ?: J.str(row.opt("name")) ?: return@mapNotNull null
+            NamedItem(id, name, null, J.str(row.opt("slug_url")))
+        }
+        return people to (root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: (rows.size == 35))
+    }
+
+    suspend fun search(session: Session, site: Site, query: String, page: Int, author: Int?): CatalogPage {
+        require(site in Discovery.sources(session.site))
+        val q = mutableListOf("site_id[]" to site.id, "page" to page.toString(), "limit" to "30")
+        if (author == null) q.add("q" to query) else {
+            q.add("target_id" to author.toString())
+            q.add("target_model" to "people")
+            q.add("fields[]" to "authors")
+        }
+        val root = J.parse(raw(site.apiPath, q, site = site, operation = session)) as? JSONObject
+            ?: throw ApiException(0, "Некорректная выдача")
+        val data = root.getJSONArray("data").objects()
+        val list = data.filter { Discovery.accepts(site, it) }.mapNotNull(Title::fromJson)
+            .filter { it.id > 0 && (author == null || it.authors?.any { a -> a.id == author } != false) }
+        return CatalogPage(list, root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: (data.size == 30))
     }
 
     private suspend fun fetchCatalog(session: Session, f: CatalogFilter, page: Int, withSite: Boolean, sort: String): CatalogPage {
@@ -247,6 +285,8 @@ object Api {
         q.add("sort_by" to sort)
         q.add("sort_type" to "desc")
         if (withSite) q.add("site_id[]" to site.id)
+        f.from?.let { q.add("year_min" to it.toString()) }
+        f.to?.let { q.add("year_max" to it.toString()) }
         val text = f.query.trim()
         if (text.isNotEmpty()) q.add("q" to text)
         for (id in f.genres.sorted()) q.add("genres[]" to id.toString())
@@ -254,9 +294,9 @@ object Api {
         for (id in f.types.sorted()) q.add("types[]" to id.toString())
         for (id in f.statuses.sorted()) q.add("status[]" to id.toString())
         val root = rawRoot(site.apiPath, q, session)
-        val items = root.optJSONArray("data").objects().mapNotNull { Title.fromJson(it) }
+        val items = root.optJSONArray("data").objects().filter { Discovery.accepts(site, it) }.mapNotNull { Title.fromJson(it) }
         val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
-        return CatalogPage(items, hasNext)
+        return CatalogPage(CatalogSettings.verify(f, items), hasNext)
     }
 
     suspend fun filterOptions(): FilterOptions = FilterOptions(
@@ -311,7 +351,7 @@ object Api {
             if (withSite) q.add("site_id[]" to site.id)
             try {
                 val root = rawRoot(site.apiPath, q, session)
-                val items = root.optJSONArray("data").objects().mapNotNull { Title.fromJson(it) }
+                val items = root.optJSONArray("data").objects().filter { Discovery.accepts(site, it) }.mapNotNull { Title.fromJson(it) }
                 val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
                 return CatalogPage(items, hasNext)
             } catch (e: ApiException) {
@@ -367,17 +407,18 @@ object Api {
 
     // ---- Тайтл ----
 
-    private fun titlesIn(root: Any?, out: LinkedHashMap<Int, Title> = LinkedHashMap(), depth: Int = 0): List<Title> {
+    private fun titlesIn(site: Site, root: Any?, out: LinkedHashMap<Int, Title> = LinkedHashMap(), depth: Int = 0): List<Title> {
         if (depth > 5) return out.values.toList()
         when (root) {
             is JSONObject -> {
+                if (!Discovery.accepts(site, root)) return out.values.toList()
                 if (root.has("id") && (root.has("slug_url") || root.has("rus_name") || root.has("name"))) {
                     Title.fromJson(root)?.let { if (it.slugUrl != null) out.putIfAbsent(it.id, it) }
                 }
                 val it = root.keys()
-                while (it.hasNext()) titlesIn(root.opt(it.next()), out, depth + 1)
+                while (it.hasNext()) titlesIn(site, root.opt(it.next()), out, depth + 1)
             }
-            is JSONArray -> for (i in 0 until root.length()) titlesIn(root.opt(i), out, depth + 1)
+            is JSONArray -> for (i in 0 until root.length()) titlesIn(site, root.opt(i), out, depth + 1)
         }
         return out.values.toList()
     }
@@ -393,7 +434,7 @@ object Api {
         for (sub in listOf("similar", "relations")) {
             try {
                 val root = J.parse(raw("$base/$sub", operation = session))
-                lists.add(titlesIn(root).filter { it.slugUrl != slug })
+                lists.add(titlesIn(session.site, root).filter { it.slugUrl != slug })
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 lists.add(emptyList())

@@ -193,8 +193,9 @@ object HistoryStore {
     private val manga = HistoryList("history.manga.v1")
     private val hentai = HistoryList("history.hentai.v1")
 
-    private val current: HistoryList
-        get() = when (Site.current) {
+    private val current: HistoryList get() = forSite(Site.current)
+
+    fun forSite(site: Site) = when (site) {
             Site.ANIME -> anime
             Site.RANOBE -> novels
             Site.MANGA -> manga
@@ -377,7 +378,7 @@ object ReadStore {
 }
 
 object SearchHistory {
-    private const val KEY = "search.history"
+    private val KEY get() = "catalog.recent." + if (Site.current == Site.HENTAI) "private" else "public"
     val items = mutableStateListOf<String>()
 
     fun load() {

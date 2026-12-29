@@ -19,7 +19,8 @@ internal object BackupFormat {
         "reader.lh", "reader.margin", "reader.dim", "reader.warm")
     private val strings = setOf("set.platform", "set.theme", "manga.mode.default", "manga.anim",
         "novel.mode", "novel.anim", "off.limitGB", "off.overflow", "reader.theme", "fav.sort")
-    private fun json(k: String) = k in media || k in objects || arrays.matches(k) ||
+    private val annotation = Regex("""search\.annotation\.(anime|manga|ranobe|hentai)\.[0-9]+""")
+    private fun json(k: String) = annotation.matches(k) || k in media || k in objects || arrays.matches(k) ||
         (title.matches(k) && k.startsWith("manga.tprefs."))
     private fun supported(k: String) = json(k) || k in numbers || k in strings || k in bools ||
         k == "search.history" || title.matches(k) || k.matches(Regex("""accent\.android\.(manga|anime|ranobe|hentai)"""))
@@ -71,6 +72,10 @@ internal object BackupFormat {
         }
         val o = root as JSONObject
         when {
+            annotation.matches(k) -> {
+                val title = requireNotNull(Title.fromJson(o.getJSONObject("title")))
+                require(title.id == k.substringAfterLast('.').toInt() && o.get("text") is String)
+            }
             k in media -> {
                 require(safeName(o.get("file") as String))
                 require(o.get("kind") in setOf("image", "gif", "video"))

@@ -76,9 +76,7 @@ fun ContinueHero(item: HistoryItem) {
                 }
             }
         }
-        Box(Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.PlayArrow, "Продолжить", tint = MaterialTheme.colorScheme.onPrimary)
-        }
+        ResumeAction(app.yume.android.data.SearchHit(Site.current, item.title), compact = true)
     }
 }
 
