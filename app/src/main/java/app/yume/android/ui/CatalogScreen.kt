@@ -111,6 +111,7 @@ object CatalogModel {
         optionsLoading = false
         error = null
         loadedQuery = ""
+        loadedFilter = null
         syncSite()
     }
 
@@ -267,7 +268,11 @@ fun CatalogScreen() {
                         SearchMode.CURRENT -> "Каталог · " + site.title
                         else -> option.label
                     }
-                    FilterChip(mode == option, { model.mode = option }, { Text(label) })
+                    FilterChip(mode == option, {
+                        if (mode in listOf(SearchMode.NOTES, SearchMode.LIBRARY) &&
+                            option !in listOf(SearchMode.NOTES, SearchMode.LIBRARY)) model.query = ""
+                        model.mode = option
+                    }, { Text(label) })
                 }
             }
             if (!universal) {

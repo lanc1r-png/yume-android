@@ -273,7 +273,7 @@ object Api {
         val root = J.parse(raw(site.apiPath, q, site = site, operation = session)) as? JSONObject
             ?: throw ApiException(0, "Некорректная выдача")
         val data = root.getJSONArray("data").objects()
-        val list = data.filter { Discovery.accepts(site, it) }.mapNotNull(Title::fromJson)
+        val list = data.filter { Discovery.accepts(site, it) }.mapNotNull { Title.fromJson(it) }
             .filter { it.id > 0 && (author == null || it.authors?.any { a -> a.id == author } != false) }
         return CatalogPage(list, root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: (data.size == 30))
     }
