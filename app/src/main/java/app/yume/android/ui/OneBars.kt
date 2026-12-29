@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 fun BackCircle(onClick: () -> Unit, modifier: Modifier = Modifier, description: String = "Назад") {
     val view = LocalView.current
     Surface(
-        modifier = modifier.size(42.dp),
+        modifier = modifier.size(48.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 3.dp,
@@ -91,7 +91,7 @@ fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        if (pressed) 0.95f else 1f,
+        if (pressed && !app.yume.android.Prefs.reduceMotion) 0.95f else 1f,
         spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "pressScale",
     )

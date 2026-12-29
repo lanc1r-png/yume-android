@@ -1,6 +1,11 @@
 package app.yume.android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import app.yume.android.data.KV
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,13 +89,23 @@ object Nav {
 
 object Router {
     var tab by mutableIntStateOf(0)
+        private set
+
+    fun select(index: Int) {
+        tab = index.coerceIn(0, YumeTab.entries.lastIndex)
+        KV.putString("android.lastTab", tab.toString())
+    }
+
+    fun restore() {
+        tab = KV.getString("android.lastTab", null)?.toIntOrNull()?.takeIf { it in YumeTab.entries.indices } ?: 0
+    }
     var pendingQuery by mutableStateOf<String?>(null)
     var pendingSort by mutableStateOf<Sort?>(null)
 
     fun openCatalog(query: String = "", sort: Sort? = null) {
         pendingQuery = query
         pendingSort = sort ?: Sort.RATING
-        tab = 1
+        select(1)
     }
 }
 
@@ -116,7 +131,9 @@ fun YumeApp() {
     YumeTheme(dark = dark, accent = Prefs.accent) {
         BackHandler(enabled = Nav.stack.isNotEmpty()) { Nav.pop() }
         Box(Modifier.fillMaxSize()) {
-            MainScaffold()
+            Box(if (Nav.stack.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}) {
+                MainScaffold()
+            }
             for (route in Nav.stack.toList()) {
                 key(route.uid) {
                     val visible = androidx.compose.runtime.remember {
@@ -124,7 +141,7 @@ fun YumeApp() {
                     }
                     androidx.compose.animation.AnimatedVisibility(
                         visibleState = visible,
-                        enter = androidx.compose.animation.slideInHorizontally(
+                        enter = if (Prefs.reduceMotion) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.slideInHorizontally(
                             androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
                         ) { it / 4 } + androidx.compose.animation.fadeIn(),
                     ) {
@@ -155,44 +172,46 @@ fun YumeApp() {
 @Composable
 private fun MainScaffold() {
     val tabs = YumeTab.entries
-    val gap = 12.dp
-    val glass = Prefs.glass
+    val states = rememberSaveableStateHolder()
+    val glass = Prefs.glass && android.os.Build.VERSION.SDK_INT >= 31
     val haze = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
-    // В режиме «стекло» контент заходит под панель, чтобы было что размывать.
-    val bottomReserve = if (glass) FloatingBarHeight + gap - 28.dp else FloatingBarHeight + gap + 4.dp
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            Box(Modifier.fillMaxSize().padding(bottom = bottomReserve).then(if (glass) Modifier.haze(state = haze) else Modifier)) {
+        BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
+            val wide = maxWidth >= 720.dp && maxHeight >= 400.dp
+            val large = LocalDensity.current.fontScale > 1.18f || maxWidth < 356.dp
+            val rail = if (wide) 112.dp else 0.dp
+            val reserve = if (wide) 0.dp else FloatingBarHeight + 16.dp
+            val source = if (glass && !wide) Modifier.haze(state = haze) else Modifier
+            Box(Modifier.fillMaxSize().padding(start = rail).then(source).padding(bottom = reserve)) {
                 androidx.compose.animation.Crossfade(
                     targetState = Router.tab,
-                    animationSpec = androidx.compose.animation.core.tween(180),
+                    animationSpec = androidx.compose.animation.core.tween(if (Prefs.reduceMotion) 0 else 160),
                     label = "tabs",
                 ) { index ->
-                    when (tabs[index]) {
-                        YumeTab.Home -> HomeScreen()
-                        YumeTab.Catalog -> CatalogScreen()
-                        YumeTab.Favorites -> FavoritesScreen()
-                        YumeTab.Profile -> ProfileScreen()
-                        YumeTab.Settings -> SettingsScreen()
+                    val stateKey = if (tabs[index] == YumeTab.Settings) "settings" else "$index-${Prefs.platform}"
+                    states.SaveableStateProvider(stateKey) {
+                        when (tabs[index]) {
+                            YumeTab.Home -> HomeScreen()
+                            YumeTab.Catalog -> CatalogScreen()
+                            YumeTab.Favorites -> FavoritesScreen()
+                            YumeTab.Profile -> ProfileScreen()
+                            YumeTab.Settings -> SettingsScreen()
+                        }
                     }
                 }
             }
+            val placement = if (wide) Modifier.align(Alignment.CenterStart).width(rail).padding(horizontal = 8.dp)
+                else Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 8.dp)
+            val blur = if (glass && !wide) Modifier.hazeChild(
+                state = haze,
+                shape = androidx.compose.foundation.shape.CircleShape,
+                style = HazeStyle(tint = HazeTint(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)), blurRadius = 24.dp),
+            ) else Modifier
             FloatingTabBar(
-                titles = tabs.map { it.title },
-                icons = tabs.map { it.icon },
-                selected = Router.tab,
-                onSelect = { Router.tab = it },
-                glass = glass,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 14.dp, end = 14.dp, bottom = gap)
-                    .then(
-                        if (glass) Modifier.hazeChild(
-                            state = haze,
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            style = HazeStyle(tint = HazeTint(MaterialTheme.colorScheme.surface.copy(alpha = 0.4f)), blurRadius = 24.dp),
-                        ) else Modifier,
-                    ),
+                titles = tabs.map { it.title }, icons = tabs.map { it.icon },
+                selected = Router.tab, onSelect = Router::select,
+                glass = glass && !wide, wide = wide, compact = large,
+                modifier = placement.then(blur),
             )
         }
     }
