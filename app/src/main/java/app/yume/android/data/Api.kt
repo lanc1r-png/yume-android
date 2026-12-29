@@ -214,15 +214,15 @@ object Api {
         }
     }
 
-    private suspend fun rawRoot(path: String, query: List<Pair<String, String>> = emptyList()): JSONObject {
-        val text = raw(path, query)
+    private suspend fun rawRoot(path: String, query: List<Pair<String, String>> = emptyList(), operation: Session? = null): JSONObject {
+        val text = raw(path, query, operation = operation)
         return J.parse(text) as? JSONObject ?: throw ApiException(0, "Некорректный ответ сервера")
     }
 
     // ---- Каталог ----
 
     suspend fun catalog(f: CatalogFilter, page: Int): CatalogPage {
-        val site = Site.current
+        val site = (coroutineContext[Session] ?: Sessions.current).site
         var lastError: Throwable = IllegalStateException("Не удалось загрузить каталог")
         for (sort in f.sort.aliasesFor(site)) {
             for (withSite in listOf(true, false)) {
@@ -295,7 +295,7 @@ object Api {
     private val authorKnown = HashMap<String, String>()
 
     private suspend fun listRun(extra: List<Pair<String, String>>, page: Int): CatalogPage {
-        val site = Site.current
+        val site = (coroutineContext[Session] ?: Sessions.current).site
         for (withSite in listOf(true, false)) {
             val q = ArrayList<Pair<String, String>>()
             q.add("page" to page.toString())
@@ -320,7 +320,7 @@ object Api {
      * (по id и по slug) и принимаем тот, что реально меняет выдачу.
      */
     suspend fun byAuthor(id: Int, slug: String?, page: Int): CatalogPage {
-        val siteKey = Site.current.key
+        val siteKey = (coroutineContext[Session] ?: Sessions.current).site.key
         authorKnown[siteKey]?.let { known ->
             val parts = known.split("|")
             val value = if (parts.size > 1 && parts[1] == "slug") (slug ?: id.toString()) else id.toString()
@@ -380,14 +380,16 @@ object Api {
 
     /** Похожие и связанные тайтлы. */
     suspend fun similarTitles(slug: String): Similar {
-        val base = Site.current.apiPath + "/" + slug
+        val session = coroutineContext[Session] ?: Sessions.current
+        val base = session.site.apiPath + "/" + slug
         val notes = ArrayList<String>()
         val lists = ArrayList<List<Title>>()
         for (sub in listOf("similar", "relations")) {
             try {
-                val root = J.parse(raw("$base/$sub"))
+                val root = J.parse(raw("$base/$sub", operation = session))
                 lists.add(titlesIn(root).filter { it.slugUrl != slug })
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 lists.add(emptyList())
                 notes.add("$sub: ${e.message}")
             }
@@ -413,11 +415,13 @@ object Api {
     suspend fun details(slug: String): Title {
         val base = listOf("summary", "genres", "authors", "otherNames")
         fun q(fields: List<String>) = fields.map { "fields[]" to it }
-        val path = Site.current.apiPath + "/" + slug
+        val session = coroutineContext[Session] ?: Sessions.current
+        val path = session.site.apiPath + "/" + slug
         val data = try {
-            rawRoot(path, q(base + "rate_avg"))
+            rawRoot(path, q(base + "rate_avg"), session)
         } catch (e: ApiException) {
-            rawRoot(path, q(base))
+            if (e.code == 429) throw e
+            rawRoot(path, q(base), session)
         }
         val d = data.optJSONObject("data") ?: throw ApiException(0, "Нет данных о тайтле")
         return Title.fromJson(d) ?: throw ApiException(0, "Нет данных о тайтле")

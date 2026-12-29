@@ -3,9 +3,7 @@ package app.yume.android.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -116,7 +114,6 @@ object FavUpdate {
 /** Плановая проверка обновлений избранного: при открытии вкладки и раз в час. */
 object FavUpdater {
     fun reset() { running = false; checking = false }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var running = false
     var checking by androidx.compose.runtime.mutableStateOf(false)
         private set

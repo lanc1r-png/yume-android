@@ -364,6 +364,7 @@ fun SettingsScreen() {
             folder = withContext(Dispatchers.IO) { Backup.folderName(ctx) }
         }
         if (busy) Text("Обработка копии…")
+        if (Backup.localFailed()) Text("Локальная копия не обновлена. Проверьте место и размер медиа.", color = MaterialTheme.colorScheme.error)
         val lastWrite = Backup.lastFolderWrite()
         Text(
             if (folder == null) "Папка не выбрана (копия лежит только внутри приложения)"
@@ -382,6 +383,8 @@ fun SettingsScreen() {
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { action { preview = Backup.localPreview(ctx, false) } }) { Text("Локальная копия") }
+            OutlinedButton(onClick = { action { preview = Backup.localPreview(ctx, true) } }) { Text("До импорта") }
             OutlinedButton(onClick = { exportFile.launch(Backup.FILE_NAME) }) { Text("Сохранить в файл") }
             OutlinedButton(onClick = { importFile.launch(arrayOf("*/*")) }) { Text("Загрузить из файла") }
             OutlinedButton(onClick = {

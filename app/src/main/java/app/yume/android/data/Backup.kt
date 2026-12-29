@@ -25,6 +25,8 @@ object Backup {
     const val FILE_NAME = "Yume-backup.plist"
     private const val FOLDER = "backup.folder.uri"
     private const val DATE = "backup.folder.date"
+    private const val LOCAL_FAILED = "backup.local.failed"
+    private const val LAST_FILE = "backup.folder.last"
     private const val FAILED = "backup.folder.failed"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -35,8 +37,9 @@ object Backup {
         runCatching { DocumentFile.fromTreeUri(ctx, it)?.name }.getOrNull() ?: "Нет доступа"
     }
     fun lastFolderWrite() = KV.getString(DATE, null)?.toLongOrNull()
+    fun localFailed() = KV.getBool(LOCAL_FAILED, false)
     fun lastFolderFailed() = KV.getBool(FAILED, false)
-    fun clearFolder() { KV.sp.edit().remove(FOLDER).remove(DATE).remove(FAILED).apply() }
+    fun clearFolder() { KV.sp.edit().remove(FOLDER).remove(LAST_FILE).remove(DATE).remove(FAILED).apply() }
 
     private fun atomic(file: File, bytes: ByteArray) {
         val target = AtomicFile(file)
@@ -63,10 +66,24 @@ object Backup {
         }
 
         fun save(): Boolean {
-            val bytes = encode()
-            atomic(File(local, FILE_NAME), bytes)
+            val bytes = try {
+                encode().also { atomic(File(local, FILE_NAME), it) }
+            } catch (e: Exception) {
+                prefs.edit().putBoolean(LOCAL_FAILED, true).apply()
+                throw e
+            }
+            prefs.edit().putBoolean(LOCAL_FAILED, false).apply()
             val path = prefs.getString(FOLDER, null) ?: return true
-            val ok = runCatching {
+            val saved = runCatching {
+                val previous = prefs.getString(LAST_FILE, null)
+                if (previous != null) {
+                    val same = runCatching {
+                        val input = requireNotNull(ctx.contentResolver.openInputStream(Uri.parse(previous)))
+                        val old = input.use(Plist::read)
+                        BackupFormat.sameSnapshot(old, bytes)
+                    }.getOrDefault(false)
+                    if (same) return@runCatching previous
+                }
                 val tree = requireNotNull(DocumentFile.fromTreeUri(ctx, Uri.parse(path)))
                 val device = prefs.getString("backup.device", null) ?: UUID.randomUUID().toString().also {
                     check(prefs.edit().putString("backup.device", it).commit())
@@ -75,10 +92,14 @@ object Backup {
                 val name = "Yume-Android-$device-${UUID.randomUUID()}.plist"
                 val file = requireNotNull(tree.createFile("application/octet-stream", name))
                 checkedWrite(ctx, file.uri, bytes)
-            }.isSuccess
+                file.uri.toString()
+            }.getOrNull()
+            val ok = saved != null
             if (prefs.getString(FOLDER, null) == path) {
                 val editor = prefs.edit().putBoolean(FAILED, !ok)
-                if (ok) editor.putString(DATE, System.currentTimeMillis().toString())
+                if (ok && saved != prefs.getString(LAST_FILE, null)) {
+                    editor.putString(LAST_FILE, saved).putString(DATE, System.currentTimeMillis().toString())
+                }
                 editor.apply()
             }
             return ok
@@ -118,7 +139,7 @@ object Backup {
     }
 
     suspend fun setFolder(ctx: Context, uri: Uri): Boolean = io(ctx) {
-        it.prefs.edit().putString(FOLDER, uri.toString()).remove(DATE).apply()
+        it.prefs.edit().putString(FOLDER, uri.toString()).remove(LAST_FILE).remove(DATE).apply()
         it.save()
     }
 
@@ -131,6 +152,15 @@ object Backup {
     internal class Preview(val session: Session, val plan: BackupFormat.Plan)
     internal suspend fun preview(ctx: Context, uri: Uri): Preview = io(ctx) { source ->
         val bytes = requireNotNull(ctx.contentResolver.openInputStream(uri)).use(Plist::read)
+        Preview(source.session, BackupFormat.inspect(bytes, source.owner))
+    }
+
+    internal suspend fun localPreview(ctx: Context, checkpoint: Boolean): Preview = io(ctx) { source ->
+        val file = if (checkpoint) {
+            source.local.listFiles()?.filter { it.name.startsWith("Before-") && it.extension == "plist" }
+                ?.maxByOrNull { it.lastModified() } ?: error("Контрольной точки пока нет")
+        } else File(source.local, FILE_NAME)
+        val bytes = AtomicFile(file).openRead().use(Plist::read)
         Preview(source.session, BackupFormat.inspect(bytes, source.owner))
     }
 

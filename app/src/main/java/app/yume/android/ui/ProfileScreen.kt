@@ -268,6 +268,8 @@ fun ProfileScreen() {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun LoginScreen(onClose: () -> Unit) {
+    val loginSession = remember { app.yume.android.data.Sessions.current }
+    val loginScope = rememberCoroutineScope()
     var web by remember { mutableStateOf<WebView?>(null) }
     var done by remember { mutableStateOf(false) }
 
@@ -281,9 +283,10 @@ fun LoginScreen(onClose: () -> Unit) {
                     val text = org.json.JSONTokener(res).nextValue() as? String ?: return@evaluateJavascript
                     val tok = AuthStore.findToken(org.json.JSONTokener(text).nextValue()) ?: return@evaluateJavascript
                     done = true
-                    kotlinx.coroutines.MainScope().launch {
+                    loginScope.launch {
+                        loginSession.checkCurrent()
                         AuthStore.signIn(tok.first, tok.second)
-                        onClose()
+                        if (loginSession === app.yume.android.data.Sessions.current) onClose()
                     }
                 } catch (e: Exception) {
                     // ждём следующей проверки

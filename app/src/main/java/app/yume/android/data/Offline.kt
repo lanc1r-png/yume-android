@@ -10,10 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.yume.android.Prefs
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -341,7 +339,6 @@ object OfflineStore {
 
 /** Очередь загрузок глав (по одной, с повторами при 429 и 5xx). */
 object DownloadManager {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
 
     val pending = mutableStateListOf<Int>()
@@ -453,6 +450,7 @@ object DownloadManager {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                kotlin.coroutines.coroutineContext[Session]?.checkCurrent()
                 failed[job.chapter.id] = e.message ?: "Ошибка загрузки"
             }
             pending.remove(job.chapter.id)
@@ -477,7 +475,7 @@ object DownloadManager {
                 break
             } catch (e: ApiException) {
                 last = e
-                if (e.code == 429 || e.code >= 500) delay(3000L * (attempt + 1)) else throw e
+                if (e.code >= 500) delay(3000L * (attempt + 1)) else throw e
             }
         }
         val text = raw ?: throw last

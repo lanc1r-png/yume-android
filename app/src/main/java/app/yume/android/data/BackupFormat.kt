@@ -130,6 +130,16 @@ internal object BackupFormat {
     private fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     private fun data(bytes: ByteArray) = "<data>" + Base64.getEncoder().encodeToString(bytes) + "</data>"
 
+    // Compare only our own canonical export, ignoring the generated timestamp.
+    fun sameSnapshot(a: ByteArray, b: ByteArray): Boolean {
+        if (a.size != b.size) return false
+        val tag = "<date>"
+        val start = b.decodeToString(0, minOf(b.size, 512)).indexOf(tag)
+        if (start < 0) return false
+        val stamp = start + tag.length
+        return a.indices.all { i -> (i in stamp until stamp + 20) || a[i] == b[i] }
+    }
+
     fun encode(owner: String, all: Map<String, *>, read: (String) -> ByteArray): ByteArray {
         val files = mutableSetOf<String>()
         val xml = buildString {

@@ -32,7 +32,7 @@ object ActivityStore {
         val day = dayKey()
         val d = root.optJSONObject(day) ?: JSONObject()
         val seen = d.optJSONArray("seen") ?: JSONArray()
-        val tag = "$kind:$id"
+        val tag = Site.current.key + ":$kind:$id"
         for (i in 0 until seen.length()) if (seen.optString(i) == tag) return
         seen.put(tag)
         d.put("seen", seen)
@@ -85,13 +85,15 @@ object UserGenreStats {
     }
 
     suspend fun load(userId: Int): List<Genre> {
-        val site = Site.current
+        val session = Sessions.current
+        val site = session.site
         val t = loadedAt[site.key]
         if (t != null && System.currentTimeMillis() - t < 1_800_000) return genres(site)
         loadedAt[site.key] = System.currentTimeMillis()
         val root = try {
-            J.parse(Api.raw("/user/$userId/stats"))
+            J.parse(Api.raw("/user/$userId/stats", operation = session))
         } catch (e: Exception) {
+            session.checkCurrent()
             loadedAt.remove(site.key)
             null
         } ?: return genres(site)

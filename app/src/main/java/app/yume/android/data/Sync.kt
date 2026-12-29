@@ -4,9 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -222,7 +220,6 @@ object SiteFolders {
 /** Списки на сайте → «Избранное» и статусы. Не чаще раза в полчаса; по запросу — сразу. */
 object SiteListSync {
     fun reset() { lastError.clear(); syncing = false }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = ConcurrentHashMap<String, Boolean>()
     val lastError = ConcurrentHashMap<String, String>()
     var syncing by mutableStateOf(false)
@@ -299,7 +296,6 @@ object SiteListSync {
 /** Отметка «прочитано» на сайте, когда читаешь главу (только ранобэ и манга, только вошедшим). */
 object SiteSync {
     private val sent = ConcurrentHashMap.newKeySet<String>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun view(novelId: Int, chapterId: Int) {
         if (AuthStore.token == null) return
