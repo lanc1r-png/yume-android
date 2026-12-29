@@ -197,6 +197,7 @@ fun ContinueCard(item: HistoryItem, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            ResumeAction(app.yume.android.data.SearchHit(app.yume.android.data.Site.current, item.title), compact = true)
         }
     }
 }
@@ -231,12 +232,13 @@ fun SearchField(
     onChange: (String) -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
+    hint: String = "Поиск по названию",
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         modifier = modifier.fillMaxWidth(),
-        placeholder = { Text("Поиск по названию") },
+        placeholder = { Text(hint) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },
         trailingIcon = {
             if (value.isNotEmpty()) {

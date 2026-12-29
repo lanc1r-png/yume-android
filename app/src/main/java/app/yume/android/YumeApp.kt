@@ -57,7 +57,7 @@ import app.yume.android.ui.SettingsScreen
 sealed class Route {
     val uid: Int = Nav.nextId()
 
-    class Detail(val title: Title) : Route()
+    class Detail(val title: Title, val resumeId: Int? = null) : Route()
     class Reader(val title: Title, val chapters: List<Chapter>, val start: Int) : Route()
     class Player(val title: Title, val episodes: List<EpisodeShort>, val start: Int) : Route()
     class Novel(val title: Title, val chapters: List<Chapter>, val start: Int) : Route()
@@ -147,7 +147,7 @@ fun YumeApp() {
                     ) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         when (route) {
-                            is Route.Detail -> DetailScreen(route.title)
+                            is Route.Detail -> DetailScreen(route.title, route.resumeId, route.uid)
                             is Route.Reader -> ReaderScreen(route, onClose = { Nav.pop() })
                             is Route.Player -> PlayerScreen(route, onClose = { Nav.pop() })
                             is Route.SiteLog -> app.yume.android.ui.SiteLogScreen(onClose = { Nav.pop() })

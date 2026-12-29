@@ -80,7 +80,8 @@ data class Title(
         get() = J.normalizeUrl(cover?.default ?: cover?.md ?: cover?.thumbnail)
 
     /** Ключ в хранилище прочитанного: у манги id отрицательный (у манги и ранобэ id тайтлов могут совпасть). */
-    val readKey: Int get() = when (Site.current) {
+    val readKey: Int get() = readKeyFor(Site.current)
+    fun readKeyFor(site: Site): Int = when (site) {
         Site.MANGA -> -id
         Site.HENTAI -> -(id + 500_000_000) // как в iOS
         else -> id
@@ -133,7 +134,8 @@ data class Title(
                 status = NamedItem.from(o.optJSONObject("status")),
                 type = NamedItem.from(o.optJSONObject("type")),
                 ageRestriction = NamedItem.from(o.optJSONObject("ageRestriction")),
-                releaseDateString = J.str(o.opt("releaseDateString")),
+                releaseDateString = J.s(o.opt("releaseDateString")) ?: J.s(o.opt("release_date"))
+                    ?: J.s(o.opt("release_date_string")) ?: J.s(o.opt("year")),
             )
         }
     }

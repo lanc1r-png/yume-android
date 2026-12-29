@@ -5,7 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
   pull_request:
-    branches: [main, android3/00-02-one-ui]
+    branches: [main, android3/00-02-one-ui, android3/03-accounts-network-backup]
 
 permissions:
   contents: read

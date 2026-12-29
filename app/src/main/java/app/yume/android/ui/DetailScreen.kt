@@ -75,7 +75,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
 @Composable
-fun DetailScreen(initial: Title) {
+fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
+    var picker by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf(resumeId) }
     val ctx = LocalContext.current
     var t by remember { mutableStateOf(initial) }
     val site = Site.of(Prefs.platform)
@@ -122,7 +124,7 @@ fun DetailScreen(initial: Title) {
                     Result.failure(e)
                 }
             }
-            d.await()?.let { full ->
+            d.await()?.takeIf { it.id == initial.id }?.let { full ->
                 t = full.copy(cover = full.cover ?: t.cover, slugUrl = full.slugUrl ?: t.slugUrl)
             }
             val res = c.await()
@@ -132,17 +134,16 @@ fun DetailScreen(initial: Title) {
         loading = false
     }
 
-    val histId = HistoryStore.items.firstOrNull { it.title.id == t.id }?.chapterId
-    val epResume = run {
-        val i = if (histId != null) episodes.indexOfFirst { it.id == histId } else -1
-        if (i >= 0) i else 0
+    val saved = Parts.saved(site, t)
+    val ready = if (site.isAnime) episodes.isNotEmpty() else chapters.isNotEmpty()
+    LaunchedEffect(loading, pending, ready) {
+        val target = pending ?: return@LaunchedEffect
+        if (loading || !ready || Nav.stack.lastOrNull()?.uid != routeId) return@LaunchedEffect
+        pending = null
+        val route = Parts.route(site, t, chapters, episodes, target)
+        if (route != null) Nav.push(route) else picker = true
     }
-    val resumeIndex = run {
-        val last = ReadStore.lastChapter(t.readKey)
-        val i = if (last != null) chapters.indexOfFirst { it.id == last } else -1
-        if (i >= 0) i else 0
-    }
-    val hasLast = ReadStore.lastChapter(t.readKey) != null
+    if (picker) PartPicker(t, chapters, episodes) { picker = false }
 
     val groups = remember(chapters) {
         val map = LinkedHashMap<String, MutableList<Int>>()
@@ -180,68 +181,66 @@ fun DetailScreen(initial: Title) {
         },
     ) { padding ->
         val tint by produceState<androidx.compose.ui.graphics.Color?>(null, t.coverLarge) { value = CoverTint.color(ctx, t.coverLarge) }
-        LazyColumn(
-            Modifier.fillMaxSize()
-                .background(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf((tint ?: androidx.compose.ui.graphics.Color.Transparent).copy(alpha = 0.30f), androidx.compose.ui.graphics.Color.Transparent),
-                        endY = 900f,
-                    ),
-                )
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        val info: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RemoteImage(t.coverLarge, Modifier.width(120.dp).height(180.dp).clip(RoundedCornerShape(16.dp)))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(t.displayTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        t.name?.takeIf { it != t.displayTitle }?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.layout.BoxWithConstraints(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                            (tint ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.24f),
+                            MaterialTheme.colorScheme.surfaceContainer,
+                        ))).padding(16.dp),
+                ) {
+                    val stacked = maxWidth < 280.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.35f
+                    val cover: @Composable () -> Unit = {
+                        RemoteImage(t.coverLarge, Modifier.width(106.dp).height(159.dp).clip(RoundedCornerShape(16.dp)))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (!stacked) cover()
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (stacked) cover()
+                            Text(site.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(t.displayTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            t.name?.takeIf { it != t.displayTitle }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                app.yume.android.data.CatalogSettings.yearOf(t)?.let { Pill(it.toString()) }
+                                t.status?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
+                                t.type?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
+                                t.ageRestriction?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
+                                t.rateAvg?.let { Pill("★ $it") }
+                                if (chapters.isNotEmpty()) Pill("${chapters.size} гл.")
+                                if (episodes.isNotEmpty()) Pill("${episodes.size} сер.")
+                            }
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            t.status?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
-                            t.type?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
-                            t.ageRestriction?.title?.takeIf { it.isNotEmpty() }?.let { Pill(it) }
-                            t.rateAvg?.let { Pill("★ $it") }
-                            if (chapters.isNotEmpty()) Pill("${chapters.size} гл.")
-                            if (episodes.isNotEmpty()) Pill("${episodes.size} сер.")
+                    }
+                }
+            }
+            if (!ready && site.isRanobe && saved != null && app.yume.android.data.OfflineStore.isDownloaded(t.id, saved)) {
+                item { ResumeAction(app.yume.android.data.SearchHit(site, t)) }
+            }
+            if (ready) {
+                item {
+                    val resume = remember(site, t, chapters, episodes, saved) {
+                        Parts.route(site, t, chapters, episodes, saved)
+                    }
+                    if (saved != null && resume != null) {
+                        ResumeAction(app.yume.android.data.SearchHit(site, t)) { Nav.push(resume) }
+                    } else if (saved == null && resume != null) {
+                        Button(onClick = { Nav.push(resume) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (site.isAnime) "Начать смотреть" else "Начать читать")
                         }
+                    } else {
+                        Text("Сохранённая часть недоступна. Выберите другую.")
                     }
                 }
-            }
-
-            if (site.isAnime && episodes.isNotEmpty()) {
                 item {
-                    Button(
-                        onClick = { Nav.push(Route.Player(t, episodes, epResume)) },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(
-                            if (histId == null) "Начать смотреть" else "Продолжить: ${episodes[epResume].title}",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    OutlinedButton(onClick = { picker = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (site.isAnime) "К сезону или серии" else "К тому или главе")
                     }
                 }
             }
-            if (chapters.isNotEmpty()) {
-                item {
-                    Button(
-                        onClick = { Nav.push(if (site.isRanobe) Route.Novel(t, chapters, resumeIndex) else Route.Reader(t, chapters, resumeIndex)) },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(
-                            if (!hasLast) "Начать читать" else "Продолжить: Глава ${chapters[resumeIndex].number}",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                }
-            }
+            item { Annotation(t) }
 
             t.genres?.takeIf { it.isNotEmpty() }?.let { g ->
                 item {
@@ -354,6 +353,8 @@ fun DetailScreen(initial: Title) {
                 }
             }
 
+        }
+        val parts: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (site.isAnime) "Серии" else "Главы", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -420,6 +421,21 @@ fun DetailScreen(initial: Title) {
                     ChapterRow(t, chapters[i], chapters, site) {
                         Nav.push(if (site.isRanobe) Route.Novel(t, chapters, i) else Route.Reader(t, chapters, i))
                     }
+                }
+            }
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val wide = maxWidth >= 760.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.35f
+            val spacing = Arrangement.spacedBy(10.dp)
+            if (wide) {
+                Row(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = spacing, content = info)
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = spacing, content = parts)
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = spacing) {
+                    info()
+                    parts()
                 }
             }
         }

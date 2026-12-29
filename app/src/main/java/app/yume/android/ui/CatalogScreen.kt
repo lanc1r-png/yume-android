@@ -26,6 +26,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import app.yume.android.data.CatalogSettings
+import app.yume.android.data.Sessions
+import app.yume.android.data.SearchHit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -66,13 +70,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
+enum class SearchMode(val label: String) {
+    ALL("Все источники"), CURRENT("Каталог"), AUTHORS("Авторы"), LIBRARY("Моя библиотека"), NOTES("Заметки и теги")
+}
+
 object CatalogModel {
     var query by mutableStateOf("")
-    var sort by mutableStateOf(Sort.RATING)
-    var genres by mutableStateOf(emptySet<Int>())
-    var tags by mutableStateOf(emptySet<Int>())
-    var types by mutableStateOf(emptySet<Int>())
-    var statuses by mutableStateOf(emptySet<Int>())
+    var mode by mutableStateOf(SearchMode.ALL)
+    var applied by mutableStateOf(CatalogFilter())
+        private set
+
+    fun applyFilter(value: CatalogFilter) {
+        CatalogSettings.save(Site.current, value)
+        applied = value
+        mode = SearchMode.CURRENT
+    }
 
     val items = mutableStateListOf<Title>()
     var loading by mutableStateOf(false)
@@ -81,14 +93,15 @@ object CatalogModel {
     var optionsLoading by mutableStateOf(false)
 
     private var page = 1
-    private var hasNext = true
+    var hasNext by mutableStateOf(true)
+        private set
     private var generation = 0
     var loadedQuery = ""
         private set
 
-    fun filter() = CatalogFilter(query, sort, genres, tags, types, statuses)
+    fun filter() = applied.copy(query = query)
 
-    val activeCount: Int get() = genres.size + tags.size + types.size + statuses.size
+    val activeCount get() = applied.activeCount
 
     private var loadedSite = ""
 
@@ -98,6 +111,7 @@ object CatalogModel {
         optionsLoading = false
         error = null
         loadedQuery = ""
+        loadedFilter = null
         syncSite()
     }
 
@@ -106,17 +120,21 @@ object CatalogModel {
         if (loadedSite == k) return
         if (loadedSite.isNotEmpty()) {
             query = ""
-            sort = Sort.RATING
-            resetFilters()
+            mode = SearchMode.ALL
             options = FilterOptions()
             items.clear()
             generation++
             loading = false
         }
+        applied = CatalogSettings.load(Site.current)
         loadedSite = k
     }
 
+    var loadedFilter: CatalogFilter? = null
+        private set
+
     suspend fun reload() {
+        loadedFilter = filter()
         generation++
         loadedQuery = query
         page = 1
@@ -131,6 +149,7 @@ object CatalogModel {
         if (!hasNext || loading) return
         loading = true
         val gen = generation
+        error = null
         try {
             val r = Api.catalog(filter(), page)
             if (gen != generation) return
@@ -145,23 +164,6 @@ object CatalogModel {
         } finally {
             if (gen == generation) loading = false
         }
-    }
-
-    fun toggle(kind: String, id: Int) {
-        fun flip(s: Set<Int>) = if (id in s) s - id else s + id
-        when (kind) {
-            "genres" -> genres = flip(genres)
-            "tags" -> tags = flip(tags)
-            "types" -> types = flip(types)
-            else -> statuses = flip(statuses)
-        }
-    }
-
-    fun resetFilters() {
-        genres = emptySet()
-        tags = emptySet()
-        types = emptySet()
-        statuses = emptySet()
     }
 
     suspend fun loadOptions(force: Boolean = false) {
@@ -183,132 +185,165 @@ fun CatalogScreen() {
     var rolling by remember { mutableStateOf(false) }
 
     val site = Site.of(Prefs.platform)
-    LaunchedEffect(site) {
-        CatalogModel.syncSite()
-        if (CatalogModel.items.isEmpty()) CatalogModel.reload()
-    }
-
-    LaunchedEffect(Router.pendingQuery, Router.pendingSort) {
-        var changed = false
-        Router.pendingQuery?.let {
-            CatalogModel.query = it
+    val model = CatalogModel
+    val query = model.query
+    val mode = model.mode
+    val universal = mode != SearchMode.CURRENT && (query.isNotBlank() || mode != SearchMode.ALL)
+    var revision by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(site, Router.pendingQuery, Router.pendingSort) {
+        model.syncSite()
+        Router.pendingQuery?.let { q ->
+            model.query = q.take(160)
+            if (q.isBlank()) model.applyFilter(model.applied.copy(sort = Router.pendingSort ?: Sort.RATING))
+            else model.mode = SearchMode.ALL
             Router.pendingQuery = null
-            changed = true
-        }
-        Router.pendingSort?.let {
-            CatalogModel.sort = it
             Router.pendingSort = null
-            changed = true
         }
-        if (changed) CatalogModel.reload()
+    }
+    LaunchedEffect(site, query, mode, model.applied, revision) {
+        if (universal) return@LaunchedEffect
+        if (query.isNotBlank()) delay(400)
+        if (model.items.isEmpty() || query != model.loadedQuery || model.filter() != model.loadedFilter || revision > 0) {
+            gridState.scrollToItem(0)
+            model.reload()
+        }
     }
 
-    // живой поиск: ждём, пока закончите печатать
-    LaunchedEffect(CatalogModel.query) {
-        if (CatalogModel.query == CatalogModel.loadedQuery) return@LaunchedEffect
-        delay(450)
-        if (CatalogModel.query != CatalogModel.loadedQuery) CatalogModel.reload()
-    }
-
-    LaunchedEffect(gridState) {
+    LaunchedEffect(gridState, universal, query, mode, model.applied) {
+        if (universal) return@LaunchedEffect
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last ->
-            if (CatalogModel.items.isNotEmpty() && last >= CatalogModel.items.size - 6) CatalogModel.loadMore()
+            if (model.items.isNotEmpty() && model.filter() == model.loadedFilter && model.error == null &&
+                last >= model.items.size - 5) model.loadMore()
         }
     }
 
+    var randomError by remember(query, mode, model.applied) { mutableStateOf<String?>(null) }
     fun roll() {
         if (rolling) return
         rolling = true
+        randomError = null
+        val session = Sessions.current
+        val f = model.filter()
         scope.launch {
-            var pick: Title? = null
-            val f = CatalogModel.filter()
-            for (i in 0 until 3) {
-                if (pick != null) break
-                pick = try {
-                    Api.catalog(f, Random.nextInt(1, 26)).items.randomOrNull()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
+            try {
+                for (page in List(3) { Random.nextInt(2, 26) } + 1) {
+                    val pick = try {
+                        Api.catalog(f, page, session).items.randomOrNull()
+                    } catch (e: app.yume.android.data.ApiException) {
+                        if (e.code == 404 && page != 1) continue else throw e
+                    }
+                    session.checkCurrent()
+                    if (model.filter() != f || model.mode != mode) return@launch
+                    if (pick != null) {
+                        Nav.push(Route.Detail(pick))
+                        return@launch
+                    }
                 }
+                randomError = "Нет совпадений. Попробуйте другие фильтры."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                randomError = e.message ?: "Не удалось выбрать тайтл"
+            } finally {
+                rolling = false
             }
-            if (pick == null) {
-                pick = try {
-                    Api.catalog(f, 1).items.randomOrNull()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            rolling = false
-            pick?.let { Nav.push(Route.Detail(it)) }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(110.dp),
-        state = gridState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        site.title,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    TextButton(onClick = { roll() }) {
-                        if (rolling) CircularProgressIndicator(Modifier.padding(2.dp)) else Text("🎲 Случайная")
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (site == Site.HENTAI) "Приватный поиск" else if (universal) "Поиск" else site.title,
+                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (!universal) {
+                        TextButton(onClick = { roll() }, enabled = !rolling) {
+                            if (rolling) CircularProgressIndicator(Modifier.padding(2.dp)) else Text("Случайная")
+                        }
+                        val n = model.activeCount
+                        OutlinedButton(onClick = { showFilters = true }) { Text(if (n > 0) "Фильтры ($n)" else "Фильтры") }
                     }
-                    val n = CatalogModel.activeCount
-                    OutlinedButton(onClick = { showFilters = true }) { Text(if (n > 0) "Фильтры ($n)" else "Фильтры") }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SearchMode.entries.toList()) { option ->
+                        val label = when (option) {
+                            SearchMode.ALL -> if (site == Site.HENTAI) "Только Хентай" else "Все три"
+                            SearchMode.CURRENT -> "Каталог · " + site.title
+                            else -> option.label
+                        }
+                        FilterChip(mode == option, {
+                            if (mode in listOf(SearchMode.NOTES, SearchMode.LIBRARY) &&
+                                option !in listOf(SearchMode.NOTES, SearchMode.LIBRARY)) model.query = ""
+                            model.mode = option
+                        }, { Text(label) })
+                    }
+                }
+                if (!universal) {
+                    randomError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    val f = model.applied
+                    val labels = buildList {
+                        add(f.sort.label(site))
+                        if (f.hasYear) add(f.yearLabel + " · только с датой")
+                        fun group(ids: Set<Int>, values: List<NamedItem>, name: String) {
+                            ids.forEach { id -> add(values.find { it.id == id }?.title ?: "$name #$id") }
+                        }
+                        group(f.genres, model.options.genres, "Жанр")
+                        group(f.tags, model.options.tags, "Тег")
+                        group(f.types, model.options.types, "Тип")
+                        group(f.statuses, model.options.statuses, "Статус")
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(labels) { Pill(it) }
+                    }
                 }
             }
-        }
+            if (universal) UniversalResults(query, mode, revision) else LazyVerticalGrid(
+                columns = GridCells.Adaptive(110.dp),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 146.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                val err = CatalogModel.error
+                if (err != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        CenterMessage(err, retryText = "Повторить", onRetry = { scope.launch { CatalogModel.loadMore() } })
+                    }
+                } else if (CatalogModel.items.isEmpty() && !CatalogModel.loading) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("Ничего не найдено") }
+                }
 
-        val err = CatalogModel.error
-        if (err != null && CatalogModel.items.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                CenterMessage(err, retryText = "Повторить", onRetry = { scope.launch { CatalogModel.reload() } })
-            }
-        } else if (CatalogModel.items.isEmpty() && !CatalogModel.loading) {
-            item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("Ничего не найдено") }
-        }
+                items(CatalogModel.items, key = { it.id }) { t ->
+                    Column {
+                        GridCard(t, onClick = { Nav.push(Route.Detail(t)) })
+                        if (Parts.saved(site, t) != null) ResumeAction(SearchHit(site, t))
+                    }
+                }
 
-        items(CatalogModel.items, key = { it.id }) { t ->
-            GridCard(t, onClick = { Nav.push(Route.Detail(t)) })
-        }
-
-        if (CatalogModel.loading) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
+                if (CatalogModel.loading) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                        }
+                    }
                 }
             }
+
         }
+        BottomSearch(
+            Modifier.align(Alignment.BottomCenter),
+            onSubmit = {
+                if (mode != SearchMode.NOTES && mode != SearchMode.LIBRARY) SearchHistory.add(query)
+                revision++
+            },
+            onPickHistory = { q ->
+                CatalogModel.query = q
+            },
+        )
     }
 
-    BottomSearch(
-        Modifier.align(Alignment.BottomCenter),
-        onSubmit = {
-            SearchHistory.add(CatalogModel.query)
-            scope.launch { CatalogModel.reload() }
-        },
-        onPickHistory = { q ->
-            CatalogModel.query = q
-            scope.launch { CatalogModel.reload() }
-        },
-    )
-    }
-
-    if (showFilters) FilterSheet(onDismiss = { showFilters = false })
+    if (showFilters) FilterSheet({ showFilters = false }) { model.applyFilter(it); revision++; showFilters = false }
 }
 
 /** Плавающий поиск внизу экрана: поднимается над клавиатурой, над ним — недавние запросы. */
@@ -337,13 +372,19 @@ private fun BottomSearch(modifier: Modifier, onSubmit: () -> Unit, onPickHistory
             shadowElevation = 8.dp,
             tonalElevation = 3.dp,
         ) {
-            SearchField(CatalogModel.query, onChange = { CatalogModel.query = it }, onSubmit = onSubmit)
+            SearchField(CatalogModel.query, onChange = { CatalogModel.query = it.take(160) }, onSubmit = onSubmit,
+                hint = when (CatalogModel.mode) {
+                    SearchMode.NOTES -> "Заметка или #тег · локально"
+                    SearchMode.LIBRARY -> "Поиск в библиотеке"
+                    SearchMode.AUTHORS -> "Имя автора"
+                    else -> "Поиск по названию"
+                })
         }
     }
 }
 
 @Composable
-private fun OptionBlock(title: String, kind: String, list: List<NamedItem>, selected: Set<Int>) {
+private fun OptionBlock(title: String, kind: String, list: List<NamedItem>, selected: Set<Int>, toggle: (String, Int) -> Unit) {
     if (list.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
@@ -352,7 +393,7 @@ private fun OptionBlock(title: String, kind: String, list: List<NamedItem>, sele
                 val id = item.id ?: continue
                 FilterChip(
                     selected = id in selected,
-                    onClick = { CatalogModel.toggle(kind, id) },
+                    onClick = { toggle(kind, id) },
                     label = { Text(item.title) },
                 )
             }
@@ -361,14 +402,27 @@ private fun OptionBlock(title: String, kind: String, list: List<NamedItem>, sele
 }
 
 @Composable
-private fun FilterSheet(onDismiss: () -> Unit) {
+private fun FilterSheet(onDismiss: () -> Unit, apply: (CatalogFilter) -> Unit) {
+    var draft by remember { mutableStateOf(CatalogModel.applied) }
+    var from by remember { mutableStateOf(draft.from?.toString().orEmpty()) }
+    var to by remember { mutableStateOf(draft.to?.toString().orEmpty()) }
+    val valid = CatalogSettings.valid(from, to)
+    fun toggle(kind: String, id: Int) {
+        fun flip(set: Set<Int>) = if (id in set) set - id else set + id
+        draft = when (kind) {
+            "genres" -> draft.copy(genres = flip(draft.genres))
+            "tags" -> draft.copy(tags = flip(draft.tags))
+            "types" -> draft.copy(types = flip(draft.types))
+            else -> draft.copy(statuses = flip(draft.statuses))
+        }
+    }
     val site = Site.of(Prefs.platform)
     val scope = rememberCoroutineScope()
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     LaunchedEffect(Unit) { CatalogModel.loadOptions() }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         Column(
-            Modifier
+            Modifier.weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
@@ -381,14 +435,25 @@ private fun FilterSheet(onDismiss: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (s in Sort.entries) {
                         FilterChip(
-                            selected = CatalogModel.sort == s,
-                            onClick = { CatalogModel.sort = s },
+                            selected = draft.sort == s,
+                            onClick = { draft = draft.copy(sort = s) },
                             label = { Text(s.label(site)) },
                         )
                     }
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Год выхода", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val numbers = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                    OutlinedTextField(from, { from = it }, Modifier.weight(1f), label = { Text("С") }, singleLine = true, keyboardOptions = numbers)
+                    OutlinedTextField(to, { to = it }, Modifier.weight(1f), label = { Text("По") }, singleLine = true, keyboardOptions = numbers)
+                }
+                if (!valid) Text("Укажите годы от 1800 до " + CatalogSettings.upper + " по возрастанию.", color = MaterialTheme.colorScheme.error)
+                TextButton(enabled = from.length == 4, onClick = { to = from }) { Text("Только этот год") }
+                Text("Тайтлы без даты не попадут в выдачу.", style = MaterialTheme.typography.bodySmall)
+            }
             if (CatalogModel.optionsLoading) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator(Modifier.padding(2.dp))
@@ -401,25 +466,28 @@ private fun FilterSheet(onDismiss: () -> Unit) {
                 }
             }
 
-            OptionBlock("Тип", "types", CatalogModel.options.types, CatalogModel.types)
-            OptionBlock("Статус", "statuses", CatalogModel.options.statuses, CatalogModel.statuses)
-            OptionBlock("Жанры", "genres", CatalogModel.options.genres, CatalogModel.genres)
-            OptionBlock("Теги", "tags", CatalogModel.options.tags, CatalogModel.tags)
-
-            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(
-                    onClick = { CatalogModel.resetFilters() },
-                    enabled = CatalogModel.activeCount > 0,
-                    modifier = Modifier.weight(1f),
-                ) { Text("Сбросить") }
-                Button(
-                    onClick = {
-                        onDismiss()
-                        scope.launch { CatalogModel.reload() }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Показать") }
+            if (!CatalogModel.optionsLoading && !CatalogModel.options.isEmpty) {
+                val missing = listOfNotNull(
+                    "типы".takeIf { CatalogModel.options.types.isEmpty() },
+                    "статусы".takeIf { CatalogModel.options.statuses.isEmpty() },
+                    "жанры".takeIf { CatalogModel.options.genres.isEmpty() },
+                    "теги".takeIf { CatalogModel.options.tags.isEmpty() },
+                )
+                if (missing.isNotEmpty()) Text("Источник не предоставил " + missing.joinToString() + ". Можно сбросить прежний выбор.")
             }
+            OptionBlock("Тип", "types", CatalogModel.options.types, draft.types, ::toggle)
+            OptionBlock("Статус", "statuses", CatalogModel.options.statuses, draft.statuses, ::toggle)
+            OptionBlock("Жанры", "genres", CatalogModel.options.genres, draft.genres, ::toggle)
+            OptionBlock("Теги", "tags", CatalogModel.options.tags, draft.tags, ::toggle)
+
+        }
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { draft = CatalogFilter(); from = ""; to = "" }, modifier = Modifier.weight(1f)) {
+                Text("Сбросить")
+            }
+            Button(enabled = valid, onClick = {
+                apply(draft.copy(from = from.toIntOrNull(), to = to.toIntOrNull()))
+            }, modifier = Modifier.weight(1f)) { Text("Показать") }
         }
     }
 }
