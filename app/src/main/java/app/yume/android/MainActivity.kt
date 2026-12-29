@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         app.yume.android.data.ProgressStore.flush()
         // как в iOS: копия обновляется при сворачивании приложения
         try {
-            Backup.writeAuto(applicationContext)
+            Backup.schedule(applicationContext)
         } catch (e: Exception) {
             // копия не должна ронять приложение
         }

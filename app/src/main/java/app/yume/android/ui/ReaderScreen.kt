@@ -138,11 +138,11 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
     var reloadTick by remember { mutableIntStateOf(0) }
     var shown by remember(index) { mutableIntStateOf(0) }
-    var titleMode by remember { mutableStateOf(KV.getString("manga.mode.${title.id}", "auto") ?: "auto") }
+    val session = remember { app.yume.android.data.Sessions.current }
+    var titleMode by remember { mutableStateOf(KV.getString("manga.mode.${session.site.key}.${title.id}", "auto") ?: "auto") }
 
     val chapter = chapters.getOrNull(index)
 
-    val session = remember { app.yume.android.data.Sessions.current }
     var tp by remember { mutableStateOf(MangaTitlePrefs.load(session, title.id)) }
     fun updTp(n: MangaTitlePrefs) { tp = n; n.save(session, title.id) }
     val own = tp.enabled
@@ -387,7 +387,7 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit) {
                             selected = titleMode == k,
                             onClick = {
                                 titleMode = k
-                                KV.putString("manga.mode.${title.id}", k)
+                                KV.putString("manga.mode.${session.site.key}.${title.id}", k)
                             },
                             label = { Text(label) },
                         )

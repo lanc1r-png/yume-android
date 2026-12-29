@@ -197,9 +197,10 @@ object Api {
                         continuation.resumeWith(runCatching {
                             response.use { resp ->
                                 session.checkCurrent()
-                val body = resp.body?.string().orEmpty()
-                RequestLog.add(method, reqUrl, resp.code, System.currentTimeMillis() - started, if (resp.isSuccessful) "" else body.take(60).replace("\n", " "))
-                if (!resp.isSuccessful) throw ApiException(resp.code, body.take(300), resp.header("Retry-After"))
+                                val body = resp.body?.string().orEmpty()
+                                session.checkCurrent()
+                                RequestLog.add(method, reqUrl, resp.code, System.currentTimeMillis() - started, if (resp.isSuccessful) "" else body.take(60).replace("\n", " "))
+                                if (!resp.isSuccessful) throw ApiException(resp.code, body.take(300), resp.header("Retry-After"))
                                 body
                             }
                         })

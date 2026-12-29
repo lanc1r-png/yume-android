@@ -15,8 +15,8 @@ object KV {
     @Volatile internal lateinit var sp: SharedPreferences
         private set
     internal lateinit var context: Context
-    fun select(owner: String) {
-        sp = context.getSharedPreferences("yume03_$owner", Context.MODE_PRIVATE)
+    fun select(name: String) {
+        sp = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     }
 
     fun init(context: Context) {

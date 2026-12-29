@@ -11,7 +11,9 @@ import kotlin.coroutines.CoroutineContext
 // Identity, not equality: logging back into the same account invalidates old work too.
 class Session(val owner: String, val site: Site, internal val access: String?) :
     AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<Session>
+    companion object Key : CoroutineContext.Key<Session> {
+        fun storageName(owner: String) = "yume03_$owner"
+    }
     val job = SupervisorJob()
     val background = CoroutineScope(job + Dispatchers.IO + this)
     fun checkCurrent() {
@@ -27,7 +29,7 @@ object Sessions {
         private set
 
     fun start(owner: String, access: String?) {
-        KV.select(owner)
+        KV.select(Session.storageName(owner))
         Prefs.reload()
         current = Session(owner, Site.current, access)
     }

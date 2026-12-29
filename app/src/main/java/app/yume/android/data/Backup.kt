@@ -1,234 +1,184 @@
 package app.yume.android.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
-import android.util.Base64
-import android.util.Xml
+import android.util.AtomicFile
 import androidx.documentfile.provider.DocumentFile
-import app.yume.android.Prefs
-import org.json.JSONArray
-import org.xmlpull.v1.XmlPullParser
-import java.io.ByteArrayInputStream
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import java.util.UUID
 
-/**
- * Резервная копия в том же формате, что и в iOS-версии: XML plist
- * {app: "Yume", version: 1, date, defaults: {ключ: значение}}.
- * JSON-данные (избранное, история, прочитано) лежат внутри как <data> с UTF-8 текстом.
- */
+internal suspend fun applyWithRollback(apply: suspend () -> Unit, rollback: suspend () -> Unit) {
+    try {
+        apply()
+    } catch (failure: Throwable) {
+        try { rollback() } catch (recovery: Throwable) { failure.addSuppressed(recovery) }
+        throw failure
+    }
+}
+
 object Backup {
-    private val prefixes = listOf(
-        "favorites", "history", "progress", "read", "search.", "set.",
-        "accent.", "reader.", "manga.", "novel.", "off.",
-        "activity", "bookmarks", "highlights", "favmeta", "fav.", "friends", "profile.",
-    )
-
     const val FILE_NAME = "Yume-backup.plist"
-    private const val FOLDER_KEY = "backup.folder.uri"
-    private const val DATE_KEY = "backup.folder.date"
-    private const val FAIL_KEY = "backup.folder.failed"
+    private const val FOLDER = "backup.folder.uri"
+    private const val DATE = "backup.folder.date"
+    private const val FAILED = "backup.folder.failed"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    private val scheduled = mutableMapOf<String, Job>()
 
-    fun allowed(key: String): Boolean = !key.startsWith("friends.cache") && prefixes.any { key.startsWith(it) }
+    fun folderUri(): Uri? = KV.getString(FOLDER, null)?.let(Uri::parse)
+    fun folderName(ctx: Context): String? = folderUri()?.let {
+        runCatching { DocumentFile.fromTreeUri(ctx, it)?.name }.getOrNull() ?: "Нет доступа"
+    }
+    fun lastFolderWrite() = KV.getString(DATE, null)?.toLongOrNull()
+    fun lastFolderFailed() = KV.getBool(FAILED, false)
+    fun clearFolder() { KV.sp.edit().remove(FOLDER).remove(DATE).remove(FAILED).apply() }
 
-    private fun isData(key: String): Boolean =
-        key.startsWith("favorites.") || key.startsWith("history.") || key.startsWith("progress") ||
-            key == "read.v1" || key == "readlast.v1" || key == "favmeta.v1" ||
-            key.startsWith("activity") || key.startsWith("bookmarks") || key.startsWith("highlights") ||
-            (key.startsWith("friends") && key.endsWith(".v1"))
-
-    private fun esc(s: String): String = s
-        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-    fun toPlist(): ByteArray {
-        val sb = StringBuilder()
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        sb.append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ")
-        sb.append("\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
-        sb.append("<plist version=\"1.0\">\n<dict>\n")
-        sb.append("<key>app</key>\n<string>Yume</string>\n")
-        sb.append("<key>date</key>\n<date>").append(isoNow()).append("</date>\n")
-        sb.append("<key>defaults</key>\n<dict>\n")
-        for ((key, v) in KV.all().toSortedMap()) {
-            if (!allowed(key) || v == null) continue
-            val value = when {
-                isData(key) && v is String ->
-                    "<data>" + Base64.encodeToString(v.toByteArray(Charsets.UTF_8), Base64.NO_WRAP) + "</data>"
-                key == "search.history" && v is String -> arrayXml(v)
-                v is Boolean -> if (v) "<true/>" else "<false/>"
-                v is Int || v is Long -> "<integer>$v</integer>"
-                v is Float || v is Double -> "<real>$v</real>"
-                v is String -> "<string>" + esc(v) + "</string>"
-                else -> null
-            } ?: continue
-            sb.append("<key>").append(esc(key)).append("</key>\n").append(value).append("\n")
+    private fun atomic(file: File, bytes: ByteArray) {
+        val target = AtomicFile(file)
+        val out = target.startWrite()
+        try {
+            out.write(bytes)
+            out.fd.sync()
+        } catch (e: Throwable) {
+            target.failWrite(out)
+            throw e
         }
-        sb.append("</dict>\n<key>version</key>\n<integer>1</integer>\n</dict>\n</plist>\n")
-        return sb.toString().toByteArray(Charsets.UTF_8)
+        target.finishWrite(out)
+        check(target.readFully().contentEquals(bytes))
     }
 
-    private fun arrayXml(json: String): String? = try {
-        val a = JSONArray(json)
-        val sb = StringBuilder("<array>")
-        for (s in a.strings()) sb.append("<string>").append(esc(s)).append("</string>")
-        sb.append("</array>").toString()
-    } catch (e: Exception) {
-        null
-    }
-
-    private fun isoNow(): String {
-        val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-        f.timeZone = TimeZone.getTimeZone("UTC")
-        return f.format(Date())
-    }
-
-    /** Возвращает число восстановленных записей или null, если файл не от Yume. */
-    fun restore(data: ByteArray): Int? {
-        val root = try {
-            parsePlist(data) as? Map<*, *>
-        } catch (e: Exception) {
-            null
-        } ?: return null
-        if (root["app"] != "Yume") return null
-        val defs = root["defaults"] as? Map<*, *> ?: return null
-        var n = 0
-        for ((k, v) in defs) {
-            val key = k as? String ?: continue
-            if (!allowed(key)) continue
-            when (v) {
-                is ByteArray -> KV.putString(key, String(v, Charsets.UTF_8))
-                is List<*> -> KV.putString(key, JSONArray(v.filterIsInstance<String>()).toString())
-                else -> KV.putAny(key, v)
-            }
-            n++
+    private class Source(val ctx: Context, val session: Session, val prefs: SharedPreferences) {
+        val owner = session.owner
+        val dir = File(ctx.filesDir, "ProfileLook/$owner")
+        val local = File(ctx.filesDir, "backups/$owner").also { it.mkdirs() }
+        fun encode(values: Map<String, *> = prefs.all): ByteArray {
+            check(owner != "pending") { "Сначала подтвердите вход" }
+            return BackupFormat.encode(owner, values) { File(dir, it).inputStream().use(Plist::read) }
+                .also { BackupFormat.inspect(it, owner) }
         }
-        Prefs.reload()
-        Stores.loadAll()
-        return n
-    }
 
-    // ---- разбор plist ----
-
-    private fun parsePlist(data: ByteArray): Any? {
-        val p = Xml.newPullParser()
-        p.setInput(ByteArrayInputStream(data), "UTF-8")
-        var ev = p.eventType
-        while (ev != XmlPullParser.END_DOCUMENT) {
-            if (ev == XmlPullParser.START_TAG && p.name == "plist") {
-                while (p.next() != XmlPullParser.START_TAG) {
-                    if (p.eventType == XmlPullParser.END_DOCUMENT) return null
+        fun save(): Boolean {
+            val bytes = encode()
+            atomic(File(local, FILE_NAME), bytes)
+            val path = prefs.getString(FOLDER, null) ?: return true
+            val ok = runCatching {
+                val tree = requireNotNull(DocumentFile.fromTreeUri(ctx, Uri.parse(path)))
+                val device = prefs.getString("backup.device", null) ?: UUID.randomUUID().toString().also {
+                    check(prefs.edit().putString("backup.device", it).commit())
                 }
-                return parseValue(p)
+                // SAF has no portable atomic replace. Never truncate an existing document.
+                val name = "Yume-Android-$device-${UUID.randomUUID()}.plist"
+                val file = requireNotNull(tree.createFile("application/octet-stream", name))
+                checkedWrite(ctx, file.uri, bytes)
+            }.isSuccess
+            if (prefs.getString(FOLDER, null) == path) {
+                val editor = prefs.edit().putBoolean(FAILED, !ok)
+                if (ok) editor.putString(DATE, System.currentTimeMillis().toString())
+                editor.apply()
             }
-            ev = p.next()
+            return ok
         }
-        return null
     }
 
-    private fun parseValue(p: XmlPullParser): Any? {
-        when (p.name) {
-            "dict" -> {
-                val m = LinkedHashMap<String, Any?>()
-                var key: String? = null
-                while (true) {
-                    val ev = p.next()
-                    if (ev == XmlPullParser.END_DOCUMENT) break
-                    if (ev == XmlPullParser.END_TAG && p.name == "dict") break
-                    if (ev == XmlPullParser.START_TAG) {
-                        if (p.name == "key") {
-                            key = p.nextText()
-                        } else {
-                            val v = parseValue(p)
-                            if (key != null) m[key] = v
-                            key = null
-                        }
+    private fun checkedWrite(ctx: Context, uri: Uri, bytes: ByteArray) {
+        requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+        check(requireNotNull(ctx.contentResolver.openInputStream(uri)).use(Plist::read).contentEquals(bytes))
+    }
+
+    fun schedule(ctx: Context) {
+        val session = Sessions.current
+        val prefs = KV.sp
+        synchronized(scheduled) {
+            scheduled[session.owner]?.cancel()
+            scheduled[session.owner] = scope.launch {
+                delay(600)
+                mutex.withLock {
+                    runCatching { Source(ctx, session, prefs).save() }.onFailure {
+                        prefs.edit().putBoolean(FAILED, true).apply()
                     }
                 }
-                return m
             }
-            "array" -> {
-                val l = ArrayList<Any?>()
-                while (true) {
-                    val ev = p.next()
-                    if (ev == XmlPullParser.END_DOCUMENT) break
-                    if (ev == XmlPullParser.END_TAG && p.name == "array") break
-                    if (ev == XmlPullParser.START_TAG) l.add(parseValue(p))
+        }
+    }
+
+    private suspend fun <T> io(ctx: Context, block: suspend (Source) -> T): T {
+        val session = Sessions.current
+        val prefs = KV.sp
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                session.checkCurrent()
+                block(Source(ctx.applicationContext, session, prefs))
+            }
+        }
+    }
+
+    suspend fun setFolder(ctx: Context, uri: Uri): Boolean = io(ctx) {
+        it.prefs.edit().putString(FOLDER, uri.toString()).remove(DATE).apply()
+        it.save()
+    }
+
+    suspend fun export(ctx: Context, uri: Uri) = io(ctx) { checkedWrite(ctx, uri, it.encode()) }
+    suspend fun share(ctx: Context): File = io(ctx) {
+        val dir = File(ctx.cacheDir, "share").also { it.mkdirs() }
+        File(dir, "Yume-${UUID.randomUUID()}.plist").also { file -> atomic(file, it.encode()) }
+    }
+
+    internal class Preview(val session: Session, val plan: BackupFormat.Plan)
+    internal suspend fun preview(ctx: Context, uri: Uri): Preview = io(ctx) { source ->
+        val bytes = requireNotNull(ctx.contentResolver.openInputStream(uri)).use(Plist::read)
+        Preview(source.session, BackupFormat.inspect(bytes, source.owner))
+    }
+
+    private fun commit(prefs: SharedPreferences, updates: Map<String, *>) {
+        val edit = prefs.edit()
+        for ((key, v) in updates) when (v) {
+            null -> edit.remove(key)
+            is String -> edit.putString(key, v)
+            is Boolean -> edit.putBoolean(key, v)
+            is Float -> edit.putFloat(key, v)
+            else -> error("Неизвестный тип")
+        }
+        check(edit.commit()) { "Не удалось сохранить изменения" }
+    }
+
+    internal suspend fun restore(ctx: Context, preview: Preview) = io(ctx) { source ->
+        preview.session.checkCurrent()
+        val plan = preview.plan
+        require(plan.values.isNotEmpty())
+        val before = source.prefs.all
+        val checkpoint = File(source.local, "Before-${UUID.randomUUID()}.plist")
+        atomic(checkpoint, source.encode(before))
+        val updates = plan.values.toMutableMap()
+        // Stage new media under fresh names. Existing files remain valid through rollback.
+        for (key in BackupFormat.media) {
+            val obj = JSONObject(updates[key] as String? ?: continue)
+            val old = obj.getString("file")
+            val name = "import-${UUID.randomUUID()}." + old.substringAfterLast('.', "bin").take(8)
+            atomic(File(source.dir, name), plan.files.getValue(old))
+            updates[key] = obj.put("file", name).toString()
+        }
+        withContext(NonCancellable) {
+            preview.session.checkCurrent()
+            val current = source.prefs.all
+            require(updates.keys.all { before[it] == current[it] }) { "Данные изменились. Повторите импорт" }
+            val rollback = updates.keys.associateWith { before[it] }
+            applyWithRollback({
+                commit(source.prefs, updates)
+                withContext(Dispatchers.Main) {
+                    preview.session.checkCurrent()
+                    Sessions.switch()
                 }
-                return l
-            }
-            "string" -> return p.nextText()
-            "integer" -> {
-                val t = p.nextText().trim()
-                return t.toLongOrNull()?.let { if (it in Int.MIN_VALUE..Int.MAX_VALUE) it.toInt() else it } ?: t
-            }
-            "real" -> return p.nextText().trim().toDoubleOrNull()
-            "true" -> {
-                p.nextText()
-                return true
-            }
-            "false" -> {
-                p.nextText()
-                return false
-            }
-            "data" -> return Base64.decode(p.nextText().trim(), Base64.DEFAULT)
-            "date" -> return p.nextText()
-            else -> {
-                p.nextText()
-                return null
+            }) {
+                commit(source.prefs, rollback)
+                withContext(Dispatchers.Main) {
+                    if (Sessions.current.owner == source.owner) Sessions.switch()
+                }
             }
         }
-    }
-
-    // ---- файл в приложении и папка пользователя (Storage Access Framework) ----
-
-    fun folderUri(): Uri? = KV.getString(FOLDER_KEY, null)?.let { Uri.parse(it) }
-
-    fun folderName(ctx: Context): String? =
-        folderUri()?.let { DocumentFile.fromTreeUri(ctx, it)?.name }
-
-    fun lastFolderWrite(): Long? = KV.getString(DATE_KEY, null)?.toLongOrNull()
-
-    fun lastFolderFailed(): Boolean = KV.getBool(FAIL_KEY, false)
-
-    fun setFolder(ctx: Context, uri: Uri): Boolean {
-        KV.putString(FOLDER_KEY, uri.toString())
-        return writeAuto(ctx)
-    }
-
-    fun clearFolder() {
-        KV.remove(FOLDER_KEY)
-        KV.remove(DATE_KEY)
-        KV.remove(FAIL_KEY)
-    }
-
-    private fun writeToFolder(ctx: Context, data: ByteArray): Boolean {
-        val uri = folderUri() ?: return true
-        return try {
-            val tree = DocumentFile.fromTreeUri(ctx, uri) ?: return false
-            val file = tree.findFile(FILE_NAME) ?: tree.createFile("application/octet-stream", FILE_NAME)
-                ?: return false
-            val out = ctx.contentResolver.openOutputStream(file.uri, "wt") ?: return false
-            out.use { it.write(data) }
-            KV.putString(DATE_KEY, System.currentTimeMillis().toString())
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
-
-    /** Пишет копию во внутреннюю папку приложения и, если выбрана, в папку пользователя. */
-    fun writeAuto(ctx: Context): Boolean {
-        val data = toPlist()
-        val ok = writeToFolder(ctx, data)
-        KV.putBool(FAIL_KEY, !ok)
-        try {
-            File(ctx.filesDir, FILE_NAME).writeBytes(data)
-        } catch (e: Exception) {
-            // внутренний файл — запасной, ошибку не показываем
-        }
-        return ok
     }
 }

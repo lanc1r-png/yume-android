@@ -3,6 +3,8 @@
 package app.yume.android.ui
 
 import android.content.Intent
+import kotlinx.coroutines.*
+import androidx.compose.runtime.rememberCoroutineScope
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,6 +91,52 @@ fun SettingsScreen() {
 
     fun toast(text: String) = Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
 
+    val scope = rememberCoroutineScope()
+    var preview by remember { mutableStateOf<Backup.Preview?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    fun action(block: suspend () -> Unit) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            try {
+                app.yume.android.data.ProgressStore.flush()
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("Ошибка копии. " + (e.message ?: "Проверьте файл и доступ к папке").take(120))
+            } finally {
+                busy = false
+                backupTick++
+            }
+        }
+    }
+    preview?.let { pending ->
+        val plan = pending.plan
+        AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text("Восстановление Yume") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Дата · " + (plan.date?.toString() ?: "не указана"))
+                    Text("Получатель · " + pending.session.owner)
+                    if (plan.owner == null) Text("Владелец не указан. Подтвердите, что это ваша копия.", color = MaterialTheme.colorScheme.error)
+                    Text("Записей · " + plan.values.size + " · файлов профиля · " + plan.files.size)
+                    Text("Будут заменены одноимённые записи. Сохраним исходную копию на устройстве.")
+                    Text(plan.values.keys.joinToString(", "))
+                    Text("Не переносятся · вход, загрузки, доступ к папкам и кэш")
+                    if (plan.skipped.isNotEmpty()) Text("Пропускаем · " + plan.skipped.joinToString(", "))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && plan.values.isNotEmpty(), onClick = {
+                    preview = null
+                    action { Backup.restore(ctx, pending); toast("Копия восстановлена") }
+                }) { Text(if (plan.owner == null) "Это моя копия, восстановить" else "Восстановить") }
+            },
+            dismissButton = { TextButton(onClick = { preview = null }) { Text("Отмена") } },
+        )
+    }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -99,31 +147,17 @@ fun SettingsScreen() {
             } catch (e: Exception) {
                 // разрешение могло уже быть постоянным
             }
-            val ok = Backup.setFolder(ctx, uri)
-            backupTick++
-            toast(if (ok) "Папка выбрана, копия сохранена" else "Не удалось записать копию в эту папку")
+            action {
+                val ok = Backup.setFolder(ctx, uri)
+                toast(if (ok) "Папка выбрана, копия сохранена" else "Локальная копия сохранена. Проверьте доступ к папке")
+            }
         }
     }
     val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) {
-            try {
-                ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(Backup.toPlist()) }
-                toast("Копия сохранена")
-            } catch (e: Exception) {
-                toast("Не удалось сохранить: ${e.message}")
-            }
-        }
+        if (uri != null) action { Backup.export(ctx, uri); toast("Копия сохранена") }
     }
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            try {
-                val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                val n = bytes?.let { Backup.restore(it) }
-                toast(if (n == null) "Это не файл копии Yume" else "Восстановлено записей: $n")
-            } catch (e: Exception) {
-                toast("Не удалось прочитать файл: ${e.message}")
-            }
-        }
+        if (uri != null) action { preview = Backup.preview(ctx, uri) }
     }
 
     Column(
@@ -320,12 +354,16 @@ fun SettingsScreen() {
         }
         SectionTitle("Резервная копия")
         Text(
-            "Избранное, история, прогресс и настройки. Формат совместим с iOS-версией. Токен входа в копию не попадает.",
+            "Избранное, история, настройки и оформление профиля. До 16 МБ. Вход и загрузки не включены. В папке создаются отдельные файлы устройства.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         // backupTick читаем, чтобы подпись обновлялась после выбора папки
-        val folder = if (backupTick >= 0) Backup.folderName(ctx) else null
+        var folder by remember { mutableStateOf<String?>(null) }
+        androidx.compose.runtime.LaunchedEffect(backupTick) {
+            folder = withContext(Dispatchers.IO) { Backup.folderName(ctx) }
+        }
+        if (busy) Text("Обработка копии…")
         val lastWrite = Backup.lastFolderWrite()
         Text(
             if (folder == null) "Папка не выбрана (копия лежит только внутри приложения)"
@@ -347,10 +385,8 @@ fun SettingsScreen() {
             OutlinedButton(onClick = { exportFile.launch(Backup.FILE_NAME) }) { Text("Сохранить в файл") }
             OutlinedButton(onClick = { importFile.launch(arrayOf("*/*")) }) { Text("Загрузить из файла") }
             OutlinedButton(onClick = {
-                try {
-                    val dir = java.io.File(ctx.cacheDir, "share").also { it.mkdirs() }
-                    val f = java.io.File(dir, Backup.FILE_NAME)
-                    f.writeBytes(Backup.toPlist())
+                action {
+                    val f = Backup.share(ctx)
                     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
                     val i = Intent(Intent.ACTION_SEND).apply {
                         type = "application/octet-stream"
@@ -359,8 +395,6 @@ fun SettingsScreen() {
                     }
                     ctx.startActivity(Intent.createChooser(i, "Отправить копию"))
                     Prefs.markBackupSent()
-                } catch (e: Exception) {
-                    toast("Не удалось подготовить файл: ${e.message}")
                 }
             }) { Text("Отправить копию") }
         }
