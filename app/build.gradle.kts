@@ -68,3 +68,9 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-gif:3.0.4")
     implementation("dev.chrisbanes.haze:haze:1.0.2")
 }
+
+// Resolve Robolectric's instrumented SDK from the same Maven Central host as Gradle.
+tasks.withType<Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+}
