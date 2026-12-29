@@ -20,7 +20,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi", application = Application::class)
 class Updates05Test {
     @get:Rule val compose = createEmptyComposeRule()
 
@@ -45,15 +45,21 @@ class Updates05Test {
         assertEquals(1, FavMetaStore.newCount(t))
         val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
+            // Drive layout and navigation frames explicitly under Robolectric.
+            compose.mainClock.autoAdvance = false
             host.get().setContent {
                 MaterialTheme {
                     if (Nav.stack.lastOrNull() is Route.NewInFavorites) NewInFavoritesScreen(onClose = Nav::pop)
                     else FavoritesScreen()
                 }
             }
+            compose.mainClock.advanceTimeBy(500)
             compose.onNodeWithText("+1").assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(500)
             compose.onNodeWithText("Обновления").performClick()
+            compose.mainClock.advanceTimeBy(500)
             compose.onNodeWithText("Отметить всё просмотренным").performClick()
+            compose.mainClock.advanceTimeBy(500)
             compose.runOnIdle {
                 FavUpdater.reset()
                 assertEquals(0, FavMetaStore.newCount(t))
