@@ -139,7 +139,9 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit) {
 
     val episode = episodes.getOrNull(index)
 
+    val playbackSession = remember { app.yume.android.data.Sessions.current }
     fun savePosition() {
+        if (playbackSession !== app.yume.android.data.Sessions.current) return
         val p = player ?: return
         val ep = episode ?: return
         val dur = p.duration
@@ -187,7 +189,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit) {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) { playbackError = null; playInfo = null }
                 if (state == Player.STATE_BUFFERING && player === p) playInfo = "Буферизация… $tag"
-                if (state == Player.STATE_ENDED && player === p) {
+                if (state == Player.STATE_ENDED && player === p && playbackSession === app.yume.android.data.Sessions.current) {
                     val ep = episode
                     val dur = p.duration
                     if (ep != null && dur > 0) ProgressStore.update(ep.id, dur / 1000.0, dur / 1000.0)

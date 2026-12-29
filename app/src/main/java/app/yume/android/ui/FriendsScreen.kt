@@ -202,6 +202,7 @@ private const val SNIFF = """
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun FriendsSyncScreen(userId: Int, onClose: () -> Unit) {
+    val syncSession = remember { app.yume.android.data.Sessions.current }
     var found by remember { mutableStateOf(0) }
     var lastHit by remember { mutableStateOf(System.currentTimeMillis()) }
     val host = when (Site.current) {
@@ -243,7 +244,8 @@ private fun FriendsSyncScreen(userId: Int, onClose: () -> Unit) {
                         fun post(u: String, t: String) {
                             val list = FriendParser.parseList(t)
                             if (list.isNullOrEmpty()) return
-                            post {
+                            post applyFriends@{
+                                if (syncSession !== app.yume.android.data.Sessions.current) return@applyFriends
                                 FriendsModel.absorb(list, u)
                                 found = FriendsModel.friends.size
                                 lastHit = System.currentTimeMillis()

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>app</key>
+	<string>Yume</string>
+	<key>date</key>
+	<date>2025-01-01T00:00:00Z</date>
+	<key>defaults</key>
+	<dict>
+		<key>favorites.manga.v1</key>
+		<data>
+		W3siaWQiOjQyfV0=
+		</data>
+		<key>profile.avatar</key>
+		<string>{"file": "avatar.gif", "kind": "gif", "aspect": 1.0, "scale": 2.0, "x": 0.0, "y": 0.1}</string>
+		<key>profile.avatar.on</key>
+		<true/>
+		<key>reader.font</key>
+		<real>16.0</real>
+		<key>search.history</key>
+		<array>
+			<string>Тест</string>
+		</array>
+		<key>set.keepAwake</key>
+		<true/>
+		<key>set.unknown</key>
+		<integer>0</integer>
+	</dict>
+	<key>version</key>
+	<integer>1</integer>
+</dict>
+</plist>

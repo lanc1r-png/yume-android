@@ -62,8 +62,8 @@ object HomeModel {
     private var popularPage = 1
     var popularHasNext by mutableStateOf(true)
 
-    private suspend fun fetch(sort: Sort, page: Int = 1): CatalogPage? = try {
-        Api.catalog(CatalogFilter(sort = sort), page)
+    private suspend fun fetch(session: app.yume.android.data.Session, sort: Sort, page: Int = 1): CatalogPage? = try {
+        Api.catalog(CatalogFilter(sort = sort), page, session)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -71,64 +71,78 @@ object HomeModel {
     }
 
     private var loadedFor = ""
-
-    /** «Лучшее по рейтингу» меняется редко: берём из кэша, обновляем раз в сутки. */
-    private fun topKey() = "home.top.${Site.current.key}"
-
-    private fun today() = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-
-    private fun loadTopCache(): List<Title>? = try {
-        val o = org.json.JSONObject(app.yume.android.data.KV.getString(topKey(), null) ?: return null)
-        if (o.optString("day") != today()) null
-        else o.optJSONArray("items")?.let { a -> (0 until a.length()).mapNotNull { Title.fromJson(a.getJSONObject(it)) } }?.takeIf { it.isNotEmpty() }
-    } catch (e: Exception) {
-        null
+    val cachedDates = androidx.compose.runtime.mutableStateMapOf<Sort, String>()
+    fun reset() {
+        loadedFor = ""
+        loading = false
+        loadingMore = false
+        fresh = emptyList()
+        popular = emptyList()
+        newest = emptyList()
+        top = emptyList()
+        cachedDates.clear()
+        error = null
     }
 
-    private fun saveTopCache(list: List<Title>) {
-        val a = org.json.JSONArray()
-        list.forEach { a.put(it.toJson()) }
-        app.yume.android.data.KV.putString(topKey(), org.json.JSONObject().put("day", today()).put("items", a).toString())
+    private fun cacheKey(sort: Sort) = "home." + sort.name + "." + Site.current.key
+    private fun today() = java.time.LocalDate.now().toString()
+
+    private fun cached(sort: Sort): List<Title> = runCatching {
+        val raw = app.yume.android.data.KV.getString(cacheKey(sort), null) ?: return emptyList()
+        val obj = org.json.JSONObject(raw)
+        val a = obj.getJSONArray("items")
+        val list = (0 until a.length()).mapNotNull { Title.fromJson(a.getJSONObject(it)) }
+        if (list.isNotEmpty()) cachedDates[sort] = obj.getString("day")
+        list
+    }.getOrDefault(emptyList())
+
+    private suspend fun refresh(sort: Sort, session: app.yume.android.data.Session): CatalogPage? {
+        val page = fetch(session, sort)?.takeIf { it.items.isNotEmpty() } ?: return null
+        session.checkCurrent()
+        val items = org.json.JSONArray(page.items.map { it.toJson() })
+        val value = org.json.JSONObject().put("items", items).put("day", today())
+        app.yume.android.data.KV.putString(cacheKey(sort), value.toString())
+        cachedDates.remove(sort)
+        return page
     }
 
     suspend fun load(force: Boolean = false) {
         if (loading) return
-        val key = Site.current.key
+        val session = app.yume.android.data.Sessions.current
+        val key = session.site.key
         if (loadedFor != key) {
-            fresh = emptyList()
-            popular = emptyList()
-            newest = emptyList()
-            top = emptyList()
+            fresh = cached(Sort.LAST)
+            popular = cached(Sort.VIEWS)
+            newest = cached(Sort.NEWEST)
+            top = cached(Sort.RATING)
             error = null
             popularHasNext = true
             popularPage = 1
             loadedFor = key
         }
-        if (!force && fresh.isNotEmpty()) return
+        if (!force && fresh.isNotEmpty() && Sort.LAST !in cachedDates) return
         loading = true
         try {
-            val cachedTop = loadTopCache()
-            if (cachedTop != null && top.isEmpty()) top = cachedTop
             coroutineScope {
                 // каждая лента показывается, как только загрузится, а не ждёт остальные
                 val jobs = listOf(
-                    launch { fetch(Sort.LAST)?.let { fresh = it.items } },
+                    launch { refresh(Sort.LAST, session)?.let { fresh = it.items } },
                     launch {
-                        fetch(Sort.VIEWS)?.let {
+                        refresh(Sort.VIEWS, session)?.let {
                             popular = it.items
                             popularPage = 1
                             popularHasNext = it.hasNext
                         }
                     },
-                    launch { fetch(Sort.NEWEST)?.let { newest = it.items } },
+                    launch { refresh(Sort.NEWEST, session)?.let { newest = it.items } },
                     launch {
-                        if (cachedTop == null || force) fetch(Sort.RATING)?.let {
-                            top = it.items
-                            saveTopCache(it.items)
+                        if (top.isEmpty() || cachedDates[Sort.RATING] != today() || force) {
+                            refresh(Sort.RATING, session)?.let { top = it.items }
                         }
                     },
                 )
                 jobs.forEach { it.join() }
+                session.checkCurrent()
                 error = if (fresh.isEmpty() && popular.isEmpty() && newest.isEmpty() && top.isEmpty()) {
                     "Не удалось загрузить данные. Проверьте соединение."
                 } else {
@@ -136,15 +150,16 @@ object HomeModel {
                 }
             }
         } finally {
-            loading = false
+            if (session === app.yume.android.data.Sessions.current) loading = false
         }
     }
 
     suspend fun morePopular() {
         if (loadingMore || !popularHasNext) return
+        val session = app.yume.android.data.Sessions.current
         loadingMore = true
         try {
-            val r = fetch(Sort.VIEWS, popularPage + 1)
+            val r = fetch(session, Sort.VIEWS, popularPage + 1)
             if (r != null) {
                 val known = popular.map { it.id }.toSet()
                 popular = popular + r.items.filter { it.id !in known }
@@ -154,7 +169,7 @@ object HomeModel {
                 popularHasNext = false
             }
         } finally {
-            loadingMore = false
+            if (session === app.yume.android.data.Sessions.current) loadingMore = false
         }
     }
 }
@@ -249,6 +264,9 @@ fun HomeScreen() {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(Sort.LAST.label(site), onClick = { Router.openCatalog(sort = Sort.LAST) })
+                    HomeModel.cachedDates[Sort.LAST]?.let { day ->
+                        Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
+                    }
                     PosterRow(HomeModel.fresh.take(14))
                 }
             }
@@ -258,6 +276,9 @@ fun HomeScreen() {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(if (site.isAnime) "Сейчас смотрят" else "Сейчас читают", onClick = { Router.openCatalog(sort = Sort.VIEWS) })
+                    HomeModel.cachedDates[Sort.VIEWS]?.let { day ->
+                        Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
+                    }
                     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HomeModel.popular.forEachIndexed { i, t ->
                             TitleRow(t, rank = i + 1, onClick = { Nav.push(Route.Detail(t)) })
@@ -279,6 +300,9 @@ fun HomeScreen() {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("Новинки", onClick = { Router.openCatalog(sort = Sort.NEWEST) })
+                    HomeModel.cachedDates[Sort.NEWEST]?.let { day ->
+                        Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
+                    }
                     PosterRow(HomeModel.newest)
                 }
             }
@@ -288,6 +312,9 @@ fun HomeScreen() {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("Лучшее по рейтингу", onClick = { Router.openCatalog(sort = Sort.RATING) })
+                    HomeModel.cachedDates[Sort.RATING]?.let { day ->
+                        Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
+                    }
                     PosterRow(HomeModel.top)
                 }
             }

@@ -13,17 +13,18 @@ data class MangaTitlePrefs(
     val warm: Float = 0f,
     val gray: Boolean = false,
 ) {
-    fun save(titleId: Int) {
+    fun save(session: Session, titleId: Int) {
+        session.checkCurrent()
         KV.putString(
-            "manga.tprefs.$titleId",
+            session.titleKey(titleId),
             JSONObject().put("enabled", enabled).put("anim", anim).put("autoBG", autoBG).put("autoNext", autoNext)
                 .put("speed", speed.toDouble()).put("dim", dim.toDouble()).put("warm", warm.toDouble()).put("gray", gray).toString(),
         )
     }
 
     companion object {
-        fun load(titleId: Int): MangaTitlePrefs = try {
-            val o = JSONObject(KV.getString("manga.tprefs.$titleId", null) ?: return MangaTitlePrefs())
+        fun load(session: Session, titleId: Int): MangaTitlePrefs = try {
+            val o = JSONObject(KV.getString(session.titleKey(titleId), null) ?: return MangaTitlePrefs())
             MangaTitlePrefs(
                 o.optBoolean("enabled"), o.optString("anim", "slide"), o.optBoolean("autoBG"), o.optBoolean("autoNext", true),
                 o.optDouble("speed", 60.0).toFloat(), o.optDouble("dim", 0.0).toFloat(), o.optDouble("warm", 0.0).toFloat(), o.optBoolean("gray"),

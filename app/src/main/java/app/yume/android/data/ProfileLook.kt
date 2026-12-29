@@ -54,7 +54,7 @@ object ProfileLook {
     var useAvatar by mutableStateOf(false)
 
     fun init(c: Context) {
-        dir = File(c.filesDir, "ProfileLook").also { it.mkdirs() }
+        dir = File(c.filesDir, "ProfileLook/${Sessions.current.owner}").also { it.mkdirs() }
         useHeader = KV.getBool("profile.header.on", false)
         useAvatar = KV.getBool("profile.avatar.on", false)
         header = read("profile.header")
@@ -143,7 +143,7 @@ object ProfileLook {
 object FolderStyles {
     data class Style(val hex: String? = null, val emoji: String? = null)
 
-    private const val KEY = "profile.folderStyles"
+    private val KEY get() = "profile.folderStyles." + Sessions.current.site.key
     private var items by mutableStateOf<Map<Int, Style>>(emptyMap())
 
     fun load() {

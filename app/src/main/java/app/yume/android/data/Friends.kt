@@ -174,6 +174,11 @@ object FriendsModel {
     private var syncReplaced = false
 
     fun init() {
+        friends.clear()
+        loading = false
+        loaded = false
+        debug = ""
+        syncReplaced = false
         try {
             friends.addAll(JSONArray(KV.getString(CACHE, null) ?: "[]").objects().mapNotNull { Friend.fromJson(it) })
         } catch (e: Exception) {
@@ -228,6 +233,7 @@ object FriendsModel {
     }
 
     suspend fun load(userId: Int) {
+        val session = Sessions.current
         if (loading) return
         loading = true
         try {
@@ -280,24 +286,26 @@ object FriendsModel {
                         page++
                     }
                 }
+                session.checkCurrent()
                 friends.clear()
                 friends.addAll(all)
                 debug = ""
-                enrich()
+                enrich(session)
+                session.checkCurrent()
                 saveCache()
             } else {
                 debug = log.joinToString("\n")
             }
         } finally {
-            loading = false
-            loaded = true
+            if (session === Sessions.current) { loading = false; loaded = true }
         }
     }
 
-    private suspend fun enrich() {
+    private suspend fun enrich(session: Session) {
         val need = friends.filter { it.online == null }.take(40).map { it.id }
         for (id in need) {
             val d = FriendParser.detail(id) ?: continue
+            session.checkCurrent()
             val i = friends.indexOfFirst { it.id == id }
             if (i >= 0) friends[i] = friends[i].merge(d)
         }

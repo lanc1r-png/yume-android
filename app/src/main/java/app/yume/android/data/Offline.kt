@@ -10,10 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.yume.android.Prefs
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -186,7 +184,8 @@ object OfflineStore {
     val entries = mutableStateMapOf<Int, OfflineEntry>()
 
     fun init(ctx: Context) {
-        val dir = File(ctx.filesDir, "Offline")
+        entries.clear()
+        val dir = File(ctx.filesDir, "Offline/${Sessions.current.owner}")
         dir.mkdirs()
         root = dir
         try {
@@ -340,7 +339,6 @@ object OfflineStore {
 
 /** Очередь загрузок глав (по одной, с повторами при 429 и 5xx). */
 object DownloadManager {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var appContext: Context? = null
 
     val pending = mutableStateListOf<Int>()
@@ -364,6 +362,16 @@ object DownloadManager {
         }
     }
 
+    fun reset() {
+        worker?.cancel()
+        worker = null
+        synchronized(jobs) { jobs.clear() }
+        pending.clear()
+        failed.clear()
+        current = null
+        status = ""
+    }
+
     fun enqueue(novel: Title, all: List<Chapter>, targets: List<Chapter>) {
         synchronized(jobs) {
             for (c in targets) {
@@ -373,7 +381,7 @@ object DownloadManager {
                 failed.remove(c.id)
             }
         }
-        if (worker?.isActive != true) worker = scope.launch { run() }
+        if (worker?.isActive != true) worker = Sessions.current.background.launch { run() }
     }
 
     fun cancel(chapterId: Int) {
@@ -442,6 +450,7 @@ object DownloadManager {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                kotlin.coroutines.coroutineContext[Session]?.checkCurrent()
                 failed[job.chapter.id] = e.message ?: "Ошибка загрузки"
             }
             pending.remove(job.chapter.id)
@@ -456,6 +465,7 @@ object DownloadManager {
 
     private suspend fun download(job: Job2) {
         val slug = job.novel.slugUrl ?: throw ApiException(0, "У тайтла нет адреса")
+        val session = kotlin.coroutines.coroutineContext[Session] ?: return
         val c = job.chapter
         var raw: String? = null
         var last: Exception = ApiException(0, "Не удалось загрузить главу")
@@ -465,7 +475,7 @@ object DownloadManager {
                 break
             } catch (e: ApiException) {
                 last = e
-                if (e.code == 429 || e.code >= 500) delay(3000L * (attempt + 1)) else throw e
+                if (e.code >= 500) delay(3000L * (attempt + 1)) else throw e
             }
         }
         val text = raw ?: throw last
@@ -473,10 +483,14 @@ object DownloadManager {
         if (blocks.isEmpty()) throw ApiException(0, "Текст главы пуст или недоступен")
         val urls = blocks.filterIsInstance<Block.Image>().map { it.url }.distinct()
         var bytes = 0L
-        for (u in urls) bytes += fetchImage(u, OfflineStore.imageFile(job.novel.id, c.id, u))
+        val images = withContext(Dispatchers.Main) {
+            session.checkCurrent()
+            urls.associateWith { OfflineStore.imageFile(job.novel.id, c.id, it) } to OfflineStore.coverFile(job.novel.id)
+        }
+        for ((u, file) in images.first) bytes += fetchImage(u, file)
         val cover = job.novel.imageUrl
-        if (cover != null && !OfflineStore.coverFile(job.novel.id).exists()) fetchImage(cover, OfflineStore.coverFile(job.novel.id))
-        withContext(Dispatchers.Main) { OfflineStore.record(job.novel, job.all, c, text, bytes) }
+        if (cover != null && !images.second.exists()) fetchImage(cover, images.second)
+        withContext(Dispatchers.Main) { session.checkCurrent(); OfflineStore.record(job.novel, job.all, c, text, bytes) }
     }
 
     private suspend fun fetchImage(url: String, file: File): Long = withContext(Dispatchers.IO) {

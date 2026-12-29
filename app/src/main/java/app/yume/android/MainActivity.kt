@@ -10,7 +10,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { YumeApp() }
+        setContent { androidx.compose.runtime.key(app.yume.android.data.Sessions.generation) { YumeApp() } }
     }
 
     override fun onUserLeaveHint() {
@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         app.yume.android.data.ProgressStore.flush()
         // как в iOS: копия обновляется при сворачивании приложения
         try {
-            Backup.writeAuto(applicationContext)
+            Backup.schedule(applicationContext)
         } catch (e: Exception) {
             // копия не должна ронять приложение
         }

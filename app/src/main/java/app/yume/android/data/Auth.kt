@@ -52,22 +52,19 @@ object AuthStore {
             null
         }
         token = secure?.getString("lib.token", null)
-        Api.token = token
+        val owner = if (token == null) "guest" else secure?.getString("lib.owner", null) ?: "pending"
+        Sessions.start(owner, token)
     }
 
     suspend fun signIn(access: String, refresh: String?) {
-        token = access
-        Api.token = access
-        secure?.edit()?.putString("lib.token", access)?.apply()
-        if (refresh != null) secure?.edit()?.putString("lib.refresh", refresh)?.apply()
-        refreshUser()
+        refreshUser(access, refresh)
     }
 
     fun signOut() {
         token = null
-        Api.token = null
+        Sessions.switch("guest", null)
         user = null
-        secure?.edit()?.remove("lib.token")?.remove("lib.refresh")?.apply()
+        secure?.edit()?.remove("lib.owner")?.remove("lib.token")?.remove("lib.refresh")?.apply()
         try {
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
@@ -100,13 +97,23 @@ object AuthStore {
         return null
     }
 
-    suspend fun refreshUser() {
-        if (token == null) return
+    suspend fun refreshUser(candidate: String? = null, refresh: String? = null) {
+        val session = Sessions.current
+        val access = candidate ?: session.access ?: return
         try {
-            val root = J.parse(Api.raw("/auth/me")) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
+            val root = J.parse(Api.raw("/auth/me", operation = session, candidate = candidate)) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
             val d = root.optJSONObject("data") ?: root
             val id = J.int(d.opt("id")) ?: throw ApiException(0, "Нет данных профиля")
             val st = d.optJSONObject("login_streak")
+            if (id <= 0) throw ApiException(0, "Нет данных профиля")
+            session.checkCurrent()
+            val owner = "user-$id"
+            if (candidate != null || owner != session.owner) {
+                secure?.edit()?.putString("lib.token", access)?.putString("lib.owner", owner)
+                    ?.putString("lib.refresh", refresh)?.apply()
+                token = access
+                Sessions.switch(owner, access)
+            }
             user = ProfileUser(
                 id = id,
                 username = J.str(d.opt("username")) ?: J.str(d.opt("name")) ?: "Профиль",
@@ -120,14 +127,15 @@ object AuthStore {
             error = null
             if (user?.cover == null) loadCover(id)
         } catch (e: ApiException) {
-            if (e.code == 401 || e.code == 403) {
+            if (session !== Sessions.current) return
+            if (candidate == null && (e.code == 401 || e.code == 403)) {
                 signOut()
                 error = "Сессия закончилась, войдите снова"
             } else {
                 error = e.message
             }
         } catch (e: java.io.IOException) {
-            error = "Нет соединения"
+            if (session === Sessions.current) error = "Нет соединения"
         }
     }
 
@@ -214,7 +222,8 @@ object AuthStore {
 
     /** Возвращает текст ошибки или null при успехе. */
     suspend fun addToFolder(title: Title, folder: Int): String? {
-        val type = Site.current.postType
+        val session = Sessions.current
+        val type = session.site.postType
         val bodies = listOf(
             JSONObject().put("id", title.id).put("type", folder).put("model", type),
             JSONObject().put("bookmark", JSONObject().put("type", folder)).put("id", title.id).put("model", type),
@@ -223,9 +232,10 @@ object AuthStore {
         var last = ""
         for (b in bodies) {
             try {
-                Api.raw("/bookmarks", method = "POST", json = b)
+                Api.raw("/bookmarks", operation = session, method = "POST", json = b)
                 return null
             } catch (e: ApiException) {
+                if (e.code == 429) return e.message
                 last = e.message ?: ""
             }
         }
@@ -233,13 +243,15 @@ object AuthStore {
     }
 
     suspend fun removeFromFolders(title: Title): String? {
-        val type = Site.current.postType
+        val session = Sessions.current
+        val type = session.site.postType
         var last = ""
         for (q in listOf(listOf("type" to type), emptyList())) {
             try {
-                Api.raw("/bookmarks/${title.id}", q, method = "DELETE")
+                Api.raw("/bookmarks/${title.id}", q, operation = session, method = "DELETE")
                 return null
             } catch (e: ApiException) {
+                if (e.code == 429) return e.message
                 last = e.message ?: ""
             }
         }
@@ -250,6 +262,7 @@ object AuthStore {
 
     suspend fun sendComment(text: String, postId: Int, postType: String, parent: Int?): String? {
         if (token == null) return "Сначала войдите во вкладке «Профиль»"
+        val session = Sessions.current
         val base = JSONObject().put("comment", text).put("post_id", postId).put("post_type", postType)
         if (parent != null) base.put("parent_comment", parent)
         val alt = JSONObject(base.toString()).put("is_spoiler", false).put("attachments", JSONArray())
@@ -258,10 +271,11 @@ object AuthStore {
             for (b in listOf(base, alt)) {
                 try {
                     b.put("post_type", t)
-                    Api.raw("/comments", method = "POST", json = b)
+                    Api.raw("/comments", operation = session, method = "POST", json = b)
                     Api.commentTypeWorked(postType, t)
                     return null
                 } catch (e: ApiException) {
+                    if (e.code == 429) return e.message
                     last = e.message ?: ""
                 }
             }
@@ -271,6 +285,7 @@ object AuthStore {
 
     suspend fun like(commentId: Int): String? {
         if (token == null) return "Сначала войдите во вкладке «Профиль»"
+        val session = Sessions.current
         val attempts = listOf(
             "/comments/$commentId/vote" to JSONObject().put("type", "up"),
             "/comments/$commentId/vote" to JSONObject().put("vote", 1),
@@ -279,9 +294,10 @@ object AuthStore {
         var last = ""
         for ((path, body) in attempts) {
             try {
-                Api.raw(path, method = "POST", json = body)
+                Api.raw(path, operation = session, method = "POST", json = body)
                 return null
             } catch (e: ApiException) {
+                if (e.code == 429) return e.message
                 last = e.message ?: ""
             }
         }

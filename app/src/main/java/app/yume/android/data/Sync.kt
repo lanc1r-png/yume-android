@@ -4,9 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -221,23 +219,26 @@ object SiteFolders {
 
 /** Списки на сайте → «Избранное» и статусы. Не чаще раза в полчаса; по запросу — сразу. */
 object SiteListSync {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val running = ConcurrentHashMap<String, Boolean>()
+    fun reset() { lastError.clear(); syncing = false }
+    private val running = ConcurrentHashMap<Pair<Session, Site>, Boolean>()
     val lastError = ConcurrentHashMap<String, String>()
     var syncing by mutableStateOf(false)
         private set
 
     fun syncAll(force: Boolean = false) {
         if (AuthStore.token == null) return
-        scope.launch {
+        val session = Sessions.current
+        session.background.launch {
             syncing = true
-            for (site in Site.entries) sync(site, force)
-            syncing = false
+            for (site in Site.entries) sync(session, site, force)
+            if (session === Sessions.current) syncing = false
         }
     }
 
-    private suspend fun sync(site: Site, force: Boolean) {
-        if (running.putIfAbsent(site.key, true) != null) return
+    private suspend fun sync(session: Session, site: Site, force: Boolean) {
+        session.checkCurrent()
+        val lock = session to site
+        if (running.putIfAbsent(lock, true) != null) return
         try {
             val uid = AuthStore.user?.id ?: return
             val lastKey = "sitelists.last.${site.key}"
@@ -275,18 +276,20 @@ object SiteListSync {
                 if (st == null) custom.add(SiteFolders.Folder(fid, name, members))
             }
             withContext(Dispatchers.Main) {
+                session.checkCurrent()
                 FavoritesStore.forSite(site).mergeFromSite(titles, site.key)
                 FavMetaStore.applySiteStatuses(titles.map { it to status[it.id] }, site.key)
                 SiteFolders.set(custom, site.key)
+                lastError.remove(site.key)
+                KV.putString(lastKey, now.toString())
             }
-            lastError.remove(site.key)
-            KV.putString(lastKey, now.toString())
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            session.checkCurrent()
             lastError[site.key] = e.message ?: "ошибка синхронизации"
         } finally {
-            running.remove(site.key)
+            running.remove(lock)
         }
     }
 }
@@ -294,15 +297,15 @@ object SiteListSync {
 /** Отметка «прочитано» на сайте, когда читаешь главу (только ранобэ и манга, только вошедшим). */
 object SiteSync {
     private val sent = ConcurrentHashMap.newKeySet<String>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun view(novelId: Int, chapterId: Int) {
         if (AuthStore.token == null) return
         val site = Site.current
         if (!site.isBook) return
-        val key = "${site.key}:$novelId:$chapterId"
+        val key = Sessions.current.owner + ":${site.key}:$novelId:$chapterId"
         if (!sent.add(key)) return
-        scope.launch {
+        val session = Sessions.current
+        session.background.launch {
             try {
                 Api.raw("${site.apiPath}/$novelId/chapters/$chapterId/view", method = "POST", json = JSONObject(), site = site)
             } catch (e: Exception) {

@@ -3,9 +3,7 @@ package app.yume.android.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +26,7 @@ enum class FavSort(val key: String, val title: String) {
 
 /** Свои названия для папок избранного («Читаю», «В планах»…). */
 object FavNames {
+    fun invalidate() { cache = null; version++ }
     private const val KEY = "fav.names.v1"
     private var cache: Map<String, String>? = null
     var version by mutableIntStateOf(0)
@@ -114,14 +113,14 @@ object FavUpdate {
 
 /** Плановая проверка обновлений избранного: при открытии вкладки и раз в час. */
 object FavUpdater {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    fun reset() { running = false; checking = false }
     private var running = false
     var checking by androidx.compose.runtime.mutableStateOf(false)
         private set
 
     fun refresh(list: List<Title>, force: Boolean) {
         if (running) return
-        val site = Site.current
+        val session = Sessions.current
         // только то, что читаешь (и добавленное без статуса)
         val todo = list.filter { t ->
             val st = FavMetaStore.status(t)
@@ -130,25 +129,27 @@ object FavUpdater {
         if (todo.isEmpty()) return
         running = true
         checking = true
-        scope.launch {
+        session.background.launch {
             try {
                 for (chunk in todo.chunked(4)) {
                     val res = coroutineScope {
-                        chunk.map { t -> async { val r = Api.updateInfo(t.slugUrl); Triple(t, r.first, r.second) } }.awaitAll()
+                        chunk.map { t -> async { val r = Api.updateInfo(t.slugUrl, session); Triple(t, r.first, r.second) } }.awaitAll()
                     }
-                    if (Site.current == site) kotlinx.coroutines.withContext(Dispatchers.Main) { FavMetaStore.applyBatch(res) }
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        session.checkCurrent()
+                        FavMetaStore.applyBatch(res.filter { it.second != null || it.third != null })
+                    }
                 }
             } finally {
-                running = false
-                checking = false
+                if (session === Sessions.current) { running = false; checking = false }
             }
         }
     }
 
     fun refreshIfDue() {
-        val last = KV.getString("new.lastRun", "0")?.toLongOrNull() ?: 0L
+        val last = KV.getString("new.lastRun.${Site.current.key}", "0")?.toLongOrNull() ?: 0L
         if (System.currentTimeMillis() - last < 3_600_000) return
-        KV.putString("new.lastRun", System.currentTimeMillis().toString())
+        KV.putString("new.lastRun.${Site.current.key}", System.currentTimeMillis().toString())
         refresh(FavoritesStore.items.toList(), false)
     }
 }

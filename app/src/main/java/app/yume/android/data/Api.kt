@@ -2,8 +2,12 @@ package app.yume.android.data
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,11 +19,11 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-class ApiException(val code: Int, val body: String) : Exception(
-    if (code >= 500 || body.trimStart().startsWith("<")) {
+class ApiException(val code: Int, val body: String, val retryAfter: String? = null) : Exception(
+    if (code == 429) {
+        "Сайт просит подождать. Повторите попытку позже."
+    } else if (code >= 500 || body.trimStart().startsWith("<")) {
         "Сайт сейчас не отвечает (ошибка $code). Попробуйте позже."
-    } else if (code == 429) {
-        "Сайт просит подождать. Попробуйте через минуту."
     } else {
         "Сервер вернул ошибку $code: $body"
     },
@@ -98,10 +102,6 @@ object Api {
         "Origin" to "https://v5.animelib.org",
     )
 
-    /** Токен входа (вход в аккаунт появится позже). */
-    @Volatile
-    var token: String? = null
-
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -120,10 +120,8 @@ object Api {
         }
         .build()
 
-    /** Не больше 4 запросов одновременно: сайт при перегрузке отвечает 429. */
-    private val gate = kotlinx.coroutines.sync.Semaphore(4)
-
-    /** Показывается, пока сайт просит подождать (429). */
+    private val requests = Requests()
+    private val waiting = AtomicInteger()
     var waitNote by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
 
@@ -133,24 +131,38 @@ object Api {
         method: String = "GET",
         json: JSONObject? = null,
         site: Site? = null,
+        operation: Session? = null,
+        candidate: String? = null,
     ): String {
-        var attempt = 0
-        while (true) {
-            try {
-                val body = gate.withPermit { rawOnce(path, query, method, json, site) }
-                waitNote = null
-                return body
-            } catch (e: ApiException) {
-                if (e.code == 429 && attempt < 3) {
-                    attempt++
+        val session = operation ?: coroutineContext[Session] ?: Sessions.current
+        coroutineContext.ensureActive()
+        session.checkCurrent()
+        val source = site ?: session.site
+        val low = coroutineContext[Session] != null
+        val key = if (method == "GET" && candidate == null) listOf(session, source, path, query.toList()) else null
+        val body = requests.run(session.background, key) {
+            var attempt = 0
+            while (true) {
+                session.checkCurrent()
+                try {
+                    return@run requests.attempt(low) {
+                        rawOnce(path, query, method, json, source, candidate ?: session.access, session)
+                    }
+                } catch (e: ApiException) {
+                    if (e.code != 429 || method != "GET" || ++attempt > 3) throw e
+                    val pause = retryMillis(e.retryAfter, System.currentTimeMillis(), 2500L * attempt)
+                    waiting.incrementAndGet()
                     waitNote = "Сайт просит подождать…"
-                    kotlinx.coroutines.delay(2500L * attempt)
-                    continue
+                    try { delay(pause) } finally {
+                        if (waiting.decrementAndGet() == 0) waitNote = null
+                    }
                 }
-                waitNote = null
-                throw e
             }
+            @Suppress("UNREACHABLE_CODE")
+            error("unreachable")
         }
+        session.checkCurrent()
+        return body
     }
 
     private suspend fun rawOnce(
@@ -158,9 +170,8 @@ object Api {
         query: List<Pair<String, String>>,
         method: String,
         json: JSONObject?,
-        siteOverride: Site?,
+        site: Site, token: String?, session: Session,
     ): String = withContext(Dispatchers.IO) {
-        val site = siteOverride ?: Site.current
         val builder = "$BASE$path".toHttpUrl().newBuilder()
         for ((k, v) in query) builder.addQueryParameter(k, v)
         val rb = Request.Builder()
@@ -178,32 +189,49 @@ object Api {
         val started = System.currentTimeMillis()
         val reqUrl = builder.build().toString().removePrefix(BASE)
         try {
-            client.newCall(rb.build()).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                RequestLog.add(method, reqUrl, resp.code, System.currentTimeMillis() - started, if (resp.isSuccessful) "" else body.take(60).replace("\n", " "))
-                if (!resp.isSuccessful) throw ApiException(resp.code, body.take(300))
-                body
+            val call = client.newCall(rb.build())
+            suspendCancellableCoroutine<String> { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                        continuation.resumeWith(Result.failure(e))
+                    }
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        continuation.resumeWith(runCatching {
+                            response.use { resp ->
+                                session.checkCurrent()
+                                val body = resp.body?.string().orEmpty()
+                                session.checkCurrent()
+                                RequestLog.add(method, reqUrl, resp.code, System.currentTimeMillis() - started, if (resp.isSuccessful) "" else body.take(60).replace("\n", " "))
+                                if (!resp.isSuccessful) throw ApiException(resp.code, body.take(300), resp.header("Retry-After"))
+                                body
+                            }
+                        })
+                    }
+                })
             }
         } catch (e: java.io.IOException) {
+            session.checkCurrent()
             RequestLog.add(method, reqUrl, 0, System.currentTimeMillis() - started, e.message ?: "сбой сети")
             throw e
         }
     }
 
-    private suspend fun rawRoot(path: String, query: List<Pair<String, String>> = emptyList()): JSONObject {
-        val text = raw(path, query)
+    private suspend fun rawRoot(path: String, query: List<Pair<String, String>> = emptyList(), operation: Session? = null): JSONObject {
+        val text = raw(path, query, operation = operation)
         return J.parse(text) as? JSONObject ?: throw ApiException(0, "Некорректный ответ сервера")
     }
 
     // ---- Каталог ----
 
-    suspend fun catalog(f: CatalogFilter, page: Int): CatalogPage {
-        val site = Site.current
+    suspend fun catalog(f: CatalogFilter, page: Int, operation: Session? = null): CatalogPage {
+        val session = operation ?: coroutineContext[Session] ?: Sessions.current
+        val site = session.site
         var lastError: Throwable = IllegalStateException("Не удалось загрузить каталог")
         for (sort in f.sort.aliasesFor(site)) {
             for (withSite in listOf(true, false)) {
                 try {
-                    return fetchCatalog(site, f, page, withSite, sort)
+                    return fetchCatalog(session, f, page, withSite, sort)
                 } catch (e: ApiException) {
                     if (e.code == 422 || e.code == 400) lastError = e else throw e
                 }
@@ -212,7 +240,8 @@ object Api {
         throw lastError
     }
 
-    private suspend fun fetchCatalog(site: Site, f: CatalogFilter, page: Int, withSite: Boolean, sort: String): CatalogPage {
+    private suspend fun fetchCatalog(session: Session, f: CatalogFilter, page: Int, withSite: Boolean, sort: String): CatalogPage {
+        val site = session.site
         val q = ArrayList<Pair<String, String>>()
         q.add("page" to page.toString())
         q.add("sort_by" to sort)
@@ -224,7 +253,7 @@ object Api {
         for (id in f.tags.sorted()) q.add("tags[]" to id.toString())
         for (id in f.types.sorted()) q.add("types[]" to id.toString())
         for (id in f.statuses.sorted()) q.add("status[]" to id.toString())
-        val root = rawRoot(site.apiPath, q)
+        val root = rawRoot(site.apiPath, q, session)
         val items = root.optJSONArray("data").objects().mapNotNull { Title.fromJson(it) }
         val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
         return CatalogPage(items, hasNext)
@@ -271,7 +300,8 @@ object Api {
     private val authorKnown = HashMap<String, String>()
 
     private suspend fun listRun(extra: List<Pair<String, String>>, page: Int): CatalogPage {
-        val site = Site.current
+        val session = coroutineContext[Session] ?: Sessions.current
+        val site = session.site
         for (withSite in listOf(true, false)) {
             val q = ArrayList<Pair<String, String>>()
             q.add("page" to page.toString())
@@ -280,7 +310,7 @@ object Api {
             q.addAll(extra)
             if (withSite) q.add("site_id[]" to site.id)
             try {
-                val root = rawRoot(site.apiPath, q)
+                val root = rawRoot(site.apiPath, q, session)
                 val items = root.optJSONArray("data").objects().mapNotNull { Title.fromJson(it) }
                 val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
                 return CatalogPage(items, hasNext)
@@ -296,7 +326,7 @@ object Api {
      * (по id и по slug) и принимаем тот, что реально меняет выдачу.
      */
     suspend fun byAuthor(id: Int, slug: String?, page: Int): CatalogPage {
-        val siteKey = Site.current.key
+        val siteKey = (coroutineContext[Session] ?: Sessions.current).site.key
         authorKnown[siteKey]?.let { known ->
             val parts = known.split("|")
             val value = if (parts.size > 1 && parts[1] == "slug") (slug ?: id.toString()) else id.toString()
@@ -356,14 +386,16 @@ object Api {
 
     /** Похожие и связанные тайтлы. */
     suspend fun similarTitles(slug: String): Similar {
-        val base = Site.current.apiPath + "/" + slug
+        val session = coroutineContext[Session] ?: Sessions.current
+        val base = session.site.apiPath + "/" + slug
         val notes = ArrayList<String>()
         val lists = ArrayList<List<Title>>()
         for (sub in listOf("similar", "relations")) {
             try {
-                val root = J.parse(raw("$base/$sub"))
+                val root = J.parse(raw("$base/$sub", operation = session))
                 lists.add(titlesIn(root).filter { it.slugUrl != slug })
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 lists.add(emptyList())
                 notes.add("$sub: ${e.message}")
             }
@@ -374,10 +406,12 @@ object Api {
     }
 
     /** Число серий или глав и дата последнего выхода (поля ищем по смыслу имени). */
-    suspend fun updateInfo(slug: String?): Pair<Int?, Long?> {
+    suspend fun updateInfo(slug: String?, session: Session): Pair<Int?, Long?> {
         if (slug.isNullOrEmpty()) return null to null
         val root = try {
-            J.parse(raw(Site.current.apiPath + "/" + slug))
+            J.parse(raw(session.site.apiPath + "/" + slug, operation = session))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return null to null
@@ -387,11 +421,13 @@ object Api {
     suspend fun details(slug: String): Title {
         val base = listOf("summary", "genres", "authors", "otherNames")
         fun q(fields: List<String>) = fields.map { "fields[]" to it }
-        val path = Site.current.apiPath + "/" + slug
+        val session = coroutineContext[Session] ?: Sessions.current
+        val path = session.site.apiPath + "/" + slug
         val data = try {
-            rawRoot(path, q(base + "rate_avg"))
+            rawRoot(path, q(base + "rate_avg"), session)
         } catch (e: ApiException) {
-            rawRoot(path, q(base))
+            if (e.code == 429) throw e
+            rawRoot(path, q(base), session)
         }
         val d = data.optJSONObject("data") ?: throw ApiException(0, "Нет данных о тайтле")
         return Title.fromJson(d) ?: throw ApiException(0, "Нет данных о тайтле")

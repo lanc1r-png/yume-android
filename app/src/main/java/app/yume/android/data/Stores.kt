@@ -12,10 +12,15 @@ import org.json.JSONObject
 
 /** Общее хранилище ключ-значение. Ключи совпадают с iOS (UserDefaults) ради резервных копий. */
 object KV {
-    private lateinit var sp: SharedPreferences
+    @Volatile internal lateinit var sp: SharedPreferences
+        private set
+    internal lateinit var context: Context
+    fun select(name: String) {
+        sp = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+    }
 
     fun init(context: Context) {
-        sp = context.getSharedPreferences("yume", Context.MODE_PRIVATE)
+        this.context = context.applicationContext
     }
 
     fun getString(key: String, def: String?): String? = try {
@@ -54,19 +59,6 @@ object KV {
 
     fun all(): Map<String, Any?> = sp.all
 
-    fun putAny(key: String, v: Any?) {
-        val e = sp.edit()
-        when (v) {
-            is String -> e.putString(key, v)
-            is Boolean -> e.putBoolean(key, v)
-            is Int -> e.putInt(key, v)
-            is Long -> e.putLong(key, v)
-            is Float -> e.putFloat(key, v)
-            is Double -> e.putFloat(key, v.toFloat())
-            else -> {}
-        }
-        e.apply()
-    }
 }
 
 class TitleList(private val key: String) {
@@ -320,6 +312,7 @@ object ReadStore {
 
     fun load() {
         read.clear()
+        setCache.clear()
         last.clear()
         try {
             KV.getString(READ_KEY, null)?.let { s ->
@@ -367,6 +360,7 @@ object ReadStore {
 
     fun clear() {
         read.clear()
+        setCache.clear()
         last.clear()
         KV.remove(READ_KEY)
         KV.remove(LAST_KEY)
@@ -417,6 +411,9 @@ object SearchHistory {
 
 object Stores {
     fun loadAll() {
+        FavNames.invalidate()
+        ActivityStore.invalidate()
+        UserGenreStats.invalidate()
         FavoritesStore.load()
         HistoryStore.load()
         ProgressStore.load()
