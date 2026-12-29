@@ -52,22 +52,19 @@ object AuthStore {
             null
         }
         token = secure?.getString("lib.token", null)
-        Api.token = token
+        val owner = if (token == null) "guest" else secure?.getString("lib.owner", null) ?: "pending"
+        Sessions.start(owner, token)
     }
 
     suspend fun signIn(access: String, refresh: String?) {
-        token = access
-        Api.token = access
-        secure?.edit()?.putString("lib.token", access)?.apply()
-        if (refresh != null) secure?.edit()?.putString("lib.refresh", refresh)?.apply()
-        refreshUser()
+        refreshUser(access, refresh)
     }
 
     fun signOut() {
         token = null
-        Api.token = null
+        Sessions.switch("guest", null)
         user = null
-        secure?.edit()?.remove("lib.token")?.remove("lib.refresh")?.apply()
+        secure?.edit()?.remove("lib.owner")?.remove("lib.token")?.remove("lib.refresh")?.apply()
         try {
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
@@ -100,13 +97,23 @@ object AuthStore {
         return null
     }
 
-    suspend fun refreshUser() {
-        if (token == null) return
+    suspend fun refreshUser(candidate: String? = null, refresh: String? = null) {
+        val session = Sessions.current
+        val access = candidate ?: session.access ?: return
         try {
-            val root = J.parse(Api.raw("/auth/me")) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
+            val root = J.parse(Api.raw("/auth/me", operation = session, candidate = candidate)) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
             val d = root.optJSONObject("data") ?: root
             val id = J.int(d.opt("id")) ?: throw ApiException(0, "Нет данных профиля")
             val st = d.optJSONObject("login_streak")
+            require(id > 0)
+            session.checkCurrent()
+            val owner = "user-$id"
+            if (candidate != null || owner != session.owner) {
+                secure?.edit()?.putString("lib.token", access)?.putString("lib.owner", owner)
+                    ?.putString("lib.refresh", refresh)?.apply()
+                token = access
+                Sessions.switch(owner, access)
+            }
             user = ProfileUser(
                 id = id,
                 username = J.str(d.opt("username")) ?: J.str(d.opt("name")) ?: "Профиль",
@@ -120,14 +127,15 @@ object AuthStore {
             error = null
             if (user?.cover == null) loadCover(id)
         } catch (e: ApiException) {
-            if (e.code == 401 || e.code == 403) {
+            if (session !== Sessions.current) return
+            if (candidate == null && (e.code == 401 || e.code == 403)) {
                 signOut()
                 error = "Сессия закончилась, войдите снова"
             } else {
                 error = e.message
             }
         } catch (e: java.io.IOException) {
-            error = "Нет соединения"
+            if (session === Sessions.current) error = "Нет соединения"
         }
     }
 

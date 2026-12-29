@@ -177,6 +177,7 @@ object Prefs {
         platform = value
         accent = accentFor(value)
         KV.putString(KEY_PLATFORM, value)
+        app.yume.android.data.Sessions.switch()
     }
 
     fun selectTheme(value: String) {

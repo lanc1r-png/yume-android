@@ -71,6 +71,18 @@ object HomeModel {
     }
 
     private var loadedFor = ""
+    var savedDay by mutableStateOf("")
+    fun reset() {
+        loadedFor = ""
+        loading = false
+        loadingMore = false
+        fresh = emptyList()
+        popular = emptyList()
+        newest = emptyList()
+        top = emptyList()
+        savedDay = ""
+        error = null
+    }
 
     /** «Лучшее по рейтингу» меняется редко: берём из кэша, обновляем раз в сутки. */
     private fun topKey() = "home.top.${Site.current.key}"
@@ -79,8 +91,8 @@ object HomeModel {
 
     private fun loadTopCache(): List<Title>? = try {
         val o = org.json.JSONObject(app.yume.android.data.KV.getString(topKey(), null) ?: return null)
-        if (o.optString("day") != today()) null
-        else o.optJSONArray("items")?.let { a -> (0 until a.length()).mapNotNull { Title.fromJson(a.getJSONObject(it)) } }?.takeIf { it.isNotEmpty() }
+        savedDay = o.optString("day")
+        o.optJSONArray("items")?.let { a -> (0 until a.length()).mapNotNull { Title.fromJson(a.getJSONObject(it)) } }?.takeIf { it.isNotEmpty() }
     } catch (e: Exception) {
         null
     }
@@ -122,9 +134,12 @@ object HomeModel {
                     },
                     launch { fetch(Sort.NEWEST)?.let { newest = it.items } },
                     launch {
-                        if (cachedTop == null || force) fetch(Sort.RATING)?.let {
-                            top = it.items
-                            saveTopCache(it.items)
+                        if (cachedTop == null || savedDay != today() || force) fetch(Sort.RATING)?.let {
+                            if (it.items.isNotEmpty()) {
+                                top = it.items
+                                savedDay = today()
+                                saveTopCache(it.items)
+                            }
                         }
                     },
                 )
@@ -288,6 +303,7 @@ fun HomeScreen() {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("Лучшее по рейтингу", onClick = { Router.openCatalog(sort = Sort.RATING) })
+                    if (HomeModel.savedDay.isNotEmpty()) Text("Сохранено · ${HomeModel.savedDay}", style = MaterialTheme.typography.bodySmall)
                     PosterRow(HomeModel.top)
                 }
             }

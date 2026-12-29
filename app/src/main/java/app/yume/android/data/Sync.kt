@@ -221,6 +221,7 @@ object SiteFolders {
 
 /** Списки на сайте → «Избранное» и статусы. Не чаще раза в полчаса; по запросу — сразу. */
 object SiteListSync {
+    fun reset() { lastError.clear(); syncing = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = ConcurrentHashMap<String, Boolean>()
     val lastError = ConcurrentHashMap<String, String>()
@@ -229,15 +230,18 @@ object SiteListSync {
 
     fun syncAll(force: Boolean = false) {
         if (AuthStore.token == null) return
-        scope.launch {
+        val session = Sessions.current
+        session.background.launch {
             syncing = true
-            for (site in Site.entries) sync(site, force)
-            syncing = false
+            for (site in Site.entries) sync(session, site, force)
+            if (session === Sessions.current) syncing = false
         }
     }
 
-    private suspend fun sync(site: Site, force: Boolean) {
-        if (running.putIfAbsent(site.key, true) != null) return
+    private suspend fun sync(session: Session, site: Site, force: Boolean) {
+        session.checkCurrent()
+        val lock = session.owner + ":" + site.key + ":" + System.identityHashCode(session)
+        if (running.putIfAbsent(lock, true) != null) return
         try {
             val uid = AuthStore.user?.id ?: return
             val lastKey = "sitelists.last.${site.key}"
@@ -275,18 +279,19 @@ object SiteListSync {
                 if (st == null) custom.add(SiteFolders.Folder(fid, name, members))
             }
             withContext(Dispatchers.Main) {
+                session.checkCurrent()
                 FavoritesStore.forSite(site).mergeFromSite(titles, site.key)
                 FavMetaStore.applySiteStatuses(titles.map { it to status[it.id] }, site.key)
                 SiteFolders.set(custom, site.key)
+                lastError.remove(site.key)
+                KV.putString(lastKey, now.toString())
             }
-            lastError.remove(site.key)
-            KV.putString(lastKey, now.toString())
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             lastError[site.key] = e.message ?: "ошибка синхронизации"
         } finally {
-            running.remove(site.key)
+            running.remove(lock)
         }
     }
 }
@@ -300,9 +305,10 @@ object SiteSync {
         if (AuthStore.token == null) return
         val site = Site.current
         if (!site.isBook) return
-        val key = "${site.key}:$novelId:$chapterId"
+        val key = Sessions.current.owner + ":${site.key}:$novelId:$chapterId"
         if (!sent.add(key)) return
-        scope.launch {
+        val session = Sessions.current
+        session.background.launch {
             try {
                 Api.raw("${site.apiPath}/$novelId/chapters/$chapterId/view", method = "POST", json = JSONObject(), site = site)
             } catch (e: Exception) {

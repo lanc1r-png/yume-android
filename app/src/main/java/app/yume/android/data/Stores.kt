@@ -12,10 +12,15 @@ import org.json.JSONObject
 
 /** Общее хранилище ключ-значение. Ключи совпадают с iOS (UserDefaults) ради резервных копий. */
 object KV {
-    private lateinit var sp: SharedPreferences
+    @Volatile internal lateinit var sp: SharedPreferences
+        private set
+    internal lateinit var context: Context
+    fun select(owner: String) {
+        sp = context.getSharedPreferences("yume03_$owner", Context.MODE_PRIVATE)
+    }
 
     fun init(context: Context) {
-        sp = context.getSharedPreferences("yume", Context.MODE_PRIVATE)
+        this.context = context.applicationContext
     }
 
     fun getString(key: String, def: String?): String? = try {
@@ -320,6 +325,7 @@ object ReadStore {
 
     fun load() {
         read.clear()
+        setCache.clear()
         last.clear()
         try {
             KV.getString(READ_KEY, null)?.let { s ->
@@ -367,6 +373,7 @@ object ReadStore {
 
     fun clear() {
         read.clear()
+        setCache.clear()
         last.clear()
         KV.remove(READ_KEY)
         KV.remove(LAST_KEY)
@@ -417,6 +424,9 @@ object SearchHistory {
 
 object Stores {
     fun loadAll() {
+        FavNames.invalidate()
+        ActivityStore.invalidate()
+        UserGenreStats.invalidate()
         FavoritesStore.load()
         HistoryStore.load()
         ProgressStore.load()

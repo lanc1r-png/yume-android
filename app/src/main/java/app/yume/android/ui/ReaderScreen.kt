@@ -142,8 +142,9 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit) {
 
     val chapter = chapters.getOrNull(index)
 
-    var tp by remember { mutableStateOf(MangaTitlePrefs.load(title.id)) }
-    fun updTp(n: MangaTitlePrefs) { tp = n; n.save(title.id) }
+    val session = remember { app.yume.android.data.Sessions.current }
+    var tp by remember { mutableStateOf(MangaTitlePrefs.load(session, title.id)) }
+    fun updTp(n: MangaTitlePrefs) { tp = n; n.save(session, title.id) }
     val own = tp.enabled
     val effAnim = if (own) tp.anim else Prefs.mangaAnim
     val effAutoBg = if (own) tp.autoBG else Prefs.mangaAutoBg

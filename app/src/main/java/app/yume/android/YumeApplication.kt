@@ -16,10 +16,9 @@ class YumeApplication : Application(), SingletonImageLoader.Factory {
         KV.init(this)
         try { java.io.File(cacheDir, "share").deleteRecursively() } catch (_: Exception) {}
         app.yume.android.data.Kodik.init(this)
-        Prefs.reload()
+        app.yume.android.data.AuthStore.init(this)
         Router.restore()
         Stores.loadAll()
-        app.yume.android.data.AuthStore.init(this)
         app.yume.android.data.FriendsModel.init()
         app.yume.android.data.ProfileLook.init(this)
         app.yume.android.data.FolderStyles.load()

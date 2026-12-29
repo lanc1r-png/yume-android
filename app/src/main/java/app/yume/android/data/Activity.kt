@@ -11,6 +11,7 @@ import java.util.Locale
 
 /** Сколько серий и глав открыто за день. Один и тот же эпизод или глава за день считаются один раз. */
 object ActivityStore {
+    fun invalidate() { daysCache = null; version++ }
     private const val KEY = "activity.v1"
     data class Day(val episodes: Int = 0, val manga: Int = 0, val novels: Int = 0)
 
@@ -69,6 +70,7 @@ object ActivityStore {
 
 /** Жанры из /user/{id}/stats: ищем в ответе список «название — число». */
 object UserGenreStats {
+    fun invalidate() { cache.clear(); loadedAt.clear() }
     data class Genre(val name: String, val count: Int)
 
     private val cache = HashMap<String, List<Genre>>()

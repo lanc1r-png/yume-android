@@ -93,6 +93,14 @@ object CatalogModel {
     private var loadedSite = ""
 
     /** После смены платформы фильтры и список от прежнего сайта не подходят. */
+    fun reset() {
+        loadedSite = "reset"
+        optionsLoading = false
+        error = null
+        loadedQuery = ""
+        syncSite()
+    }
+
     fun syncSite() {
         val k = Site.current.key
         if (loadedSite == k) return

@@ -28,6 +28,7 @@ enum class FavSort(val key: String, val title: String) {
 
 /** Свои названия для папок избранного («Читаю», «В планах»…). */
 object FavNames {
+    fun invalidate() { cache = null; version++ }
     private const val KEY = "fav.names.v1"
     private var cache: Map<String, String>? = null
     var version by mutableIntStateOf(0)
@@ -114,6 +115,7 @@ object FavUpdate {
 
 /** Плановая проверка обновлений избранного: при открытии вкладки и раз в час. */
 object FavUpdater {
+    fun reset() { running = false; checking = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var running = false
     var checking by androidx.compose.runtime.mutableStateOf(false)
@@ -130,25 +132,25 @@ object FavUpdater {
         if (todo.isEmpty()) return
         running = true
         checking = true
-        scope.launch {
+        val session = Sessions.current
+        session.background.launch {
             try {
                 for (chunk in todo.chunked(4)) {
                     val res = coroutineScope {
-                        chunk.map { t -> async { val r = Api.updateInfo(t.slugUrl); Triple(t, r.first, r.second) } }.awaitAll()
+                        chunk.map { t -> async { val r = Api.updateInfo(t.slugUrl, session); Triple(t, r.first, r.second) } }.awaitAll()
                     }
-                    if (Site.current == site) kotlinx.coroutines.withContext(Dispatchers.Main) { FavMetaStore.applyBatch(res) }
+                    if (Site.current == site) kotlinx.coroutines.withContext(Dispatchers.Main) { session.checkCurrent(); FavMetaStore.applyBatch(res.filter { it.second != null || it.third != null }) }
                 }
             } finally {
-                running = false
-                checking = false
+                if (session === Sessions.current) { running = false; checking = false }
             }
         }
     }
 
     fun refreshIfDue() {
-        val last = KV.getString("new.lastRun", "0")?.toLongOrNull() ?: 0L
+        val last = KV.getString("new.lastRun.${Site.current.key}", "0")?.toLongOrNull() ?: 0L
         if (System.currentTimeMillis() - last < 3_600_000) return
-        KV.putString("new.lastRun", System.currentTimeMillis().toString())
+        KV.putString("new.lastRun.${Site.current.key}", System.currentTimeMillis().toString())
         refresh(FavoritesStore.items.toList(), false)
     }
 }

@@ -10,7 +10,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { YumeApp() }
+        setContent { androidx.compose.runtime.key(app.yume.android.data.Sessions.generation) { YumeApp() } }
     }
 
     override fun onUserLeaveHint() {
