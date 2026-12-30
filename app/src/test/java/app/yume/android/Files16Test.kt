@@ -228,8 +228,64 @@ class Files16Test {
         assertArrayEquals(source,File(root,book.id+"/page-0").readBytes())
     }
 
-    @Test fun downloadsToSystemPickerAndReader() {
+    @Test fun onlyReadableTextSurvivesMarkup() {
+        val html="""<!doctype html><html><head><title>hidden</title><style>hidden</style></head>
+            <body onload="hidden()"><script>hidden()</script><iframe src="https://example.invalid">hidden</iframe>
+            <h1>Заголовок</h1><p>Маяк &amp; <a href="javascript:hidden()">берег</a></p>
+            <img src="file:///hidden"/><svg><text>hidden</text></svg><object>hidden</object>
+            <form>hidden</form><div hidden>hidden</div><p>Конец</p></body></html>"""
+        val blocks=LocalText.parse(html.toByteArray(),"HTML")
+        assertTrue(blocks.all { it is Block.Para })
+        assertEquals(listOf("Заголовок","Маяк & берег","Конец"),blocks.map { it.sourceText().trim() })
+        val entity="""<!DOCTYPE html [<!ENTITY x SYSTEM "file:///hidden">]><p>&x;</p>"""
+        assertTrue(runCatching { LocalText.parse(entity.toByteArray(),"XHTML") }.isFailure)
+        val literal="<script>как текст</script>"
+        assertEquals(literal,LocalText.parse(literal.toByteArray(),"TXT").single().sourceText())
+    }
+
+    @Test fun textLimitsAndEncoding() {
+        val text="Привет\r\nВторая строка"
+        assertEquals(listOf("Привет","Вторая строка"),
+            LocalText.parse(text.toByteArray(Charsets.UTF_16),"TXT").map { it.sourceText() })
+        assertTrue(runCatching { LocalText.parse(byteArrayOf(0xc3.toByte(),0x28),"TXT") }.isFailure)
+        assertTrue(runCatching { LocalText.parse(ByteArray(TEXT_LIMIT.toInt()+1),"TXT") }.isFailure)
+        assertTrue(runCatching { LocalText.parse("abc\u0000xyz".toByteArray(),"TXT") }.isFailure)
+        val long="я".repeat(4095)+"😀 конец"
+        val split=LocalText.parse(long.toByteArray(),"TXT")
+        assertEquals(2,split.size)
+        assertEquals(long,split.joinToString("") { it.sourceText() })
+        assertFalse(split.first().sourceText().last().isHighSurrogate())
+    }
+
+    @Test fun importedTextKeepsBytesAndAnchorsPerOwner() = runBlocking {
+        val original="\uFEFFНачало\r\nБерег и маяк".toByteArray()
+        val xhtml="""<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Море</p></body></html>""".toByteArray()
+        val result=shelf.ingest(Selection(listOf(pick("a.TXT",original),pick("b.xhtml",xhtml),
+            pick("empty.htm","<script>test()</script>".toByteArray()))))
+        assertEquals(ImportResult(2,1),result)
+        val a=shelf.list().first()
+        assertEquals("Начало",shelf.text(a).first().sourceText())
+        assertEquals("Море",shelf.text(shelf.list().last()).single().sourceText())
+        assertArrayEquals(original,File(root,a.id+"/source").readBytes())
+        shelf.save(a.copy(page=1,offset=8,notes=mapOf(1 to "Закат")))
+        Sessions.switch("user-2",null)
+        assertTrue(shelf.list().isEmpty())
+        Sessions.switch("user-1",null)
+        val restored=shelf.list().first()
+        val at=NovelPosition(restored.page,restored.offset).validFor(shelf.text(restored))!!
+        assertEquals("маяк",shelf.text(restored)[at.block].sourceText().drop(at.offset))
+        assertEquals("Закат",restored.notes[at.block])
+        assertTrue(shelf.list().last().notes.isEmpty())
+        assertTrue(HistoryStore.items.isEmpty())
+        assertTrue(ActivityStore.days().isEmpty())
+    }
+
+    @Test fun downloadsToSystemPickerAndReader() = pickAndRead(false)
+    @Test fun safHtmlScrollResizeNoteAndReopen() = pickAndRead(true)
+
+    private fun pickAndRead(textBook: Boolean) {
         val dir=install()
+        if (textBook) File(dir,"story.html").writeText("<p>Маяк "+"Вдали виден берег. ".repeat(180)+"</p>")
         val host=Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val registry=object: ActivityResultRegistryOwner {
             override val activityResultRegistry=object: ActivityResultRegistry() {
@@ -241,7 +297,7 @@ class Files16Test {
                     val data=Intent()
                     val clip=ClipData.newRawUri("10",Uri.parse("content://$authority/10.png"))
                     clip.addItem(ClipData.Item(Uri.parse("content://$authority/2.png")))
-                    data.clipData=clip
+                    if (textBook) data.data=Uri.parse("content://$authority/story.html") else data.clipData=clip
                     dispatchResult(requestCode,android.app.Activity.RESULT_OK,data)
                 }
             }
@@ -270,6 +326,32 @@ class Files16Test {
             }
             tap("Мои файлы")
             tap("Файлы")
+            if (textBook) {
+                tap("story.html")
+                until { compose.onAllNodesWithText("Маяк",substring=true).fetchSemanticsNodes().isNotEmpty() }
+                compose.mainClock.advanceTimeBy(800)
+                compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
+                compose.mainClock.advanceTimeBy(2000)
+                until { runBlocking { shelf.list().single().offset>0 } }
+                tap("А+")
+                compose.mainClock.advanceTimeBy(800)
+                tap("Заметка")
+                until { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(hasSetTextAction()).performTextInput("Вернуться")
+                tap("Сохранить")
+                until { runBlocking { shelf.list().single().notes[0]=="Вернуться" } }
+                val at=runBlocking { shelf.list().single().offset }
+                assertTrue(at>0)
+                until { compose.onAllNodesWithText("Сохранить").fetchSemanticsNodes().isEmpty() }
+                compose.runOnIdle { host.get().onBackPressedDispatcher.onBackPressed() }
+                until { compose.onAllNodesWithText("Файлы").fetchSemanticsNodes().isNotEmpty() }
+                tap("story.html")
+                until { compose.onAllNodesWithText("Вернуться").fetchSemanticsNodes().isNotEmpty() }
+                compose.mainClock.advanceTimeBy(800)
+                assertEquals(at,runBlocking { shelf.list().single().offset })
+                assertTrue(HistoryStore.items.isEmpty())
+                return
+            }
             tap("2.png")
             until { compose.onAllNodesWithContentDescription("Локальная страница 1").fetchSemanticsNodes().isNotEmpty() }
             tap("Далее")

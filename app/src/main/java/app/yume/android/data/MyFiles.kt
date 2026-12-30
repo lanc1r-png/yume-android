@@ -49,18 +49,19 @@ internal data class Picked(val name: String, val open: () -> InputStream)
 internal data class Selection(val files: List<Picked>, val errors: Int = 0, val folder: String? = null)
 internal data class ImportResult(val books: Int, val rejected: Int)
 internal data class ImportedBook(val id: String, val name: String, val kind: String, val count: Int,
-                              val page: Int = 0, val notes: Map<Int,String> = emptyMap()) {
+                              val page: Int = 0, val notes: Map<Int,String> = emptyMap(), val offset: Int = 0) {
+    val isText get() = kind in textKinds
     init {
-        require(UUID.fromString(id).toString() == id && count in 1..PAGE_LIMIT && page in 0 until count)
+        require(UUID.fromString(id).toString() == id && count in 1..(if (isText) MAX_BLOCKS else PAGE_LIMIT) && offset in 0..4096 && page in 0 until count)
         require(notes.all { it.key in 0 until count && it.value.length<=2000 })
     }
     fun json() = JSONObject().put("name",name).put("kind",kind).put("count",count)
-        .put("page",page).put("notes",JSONObject(notes.mapKeys { it.key.toString() }))
+        .put("page",page).put("offset",offset).put("notes",JSONObject(notes.mapKeys { it.key.toString() }))
     companion object {
         fun read(id: String, o: JSONObject): ImportedBook {
             val notes=o.getJSONObject("notes")
             return ImportedBook(id,o.getString("name"),o.getString("kind"),o.getInt("count"),o.getInt("page"),
-                notes.keys().asSequence().associate { it.toInt() to notes.getString(it) })
+                notes.keys().asSequence().associate { it.toInt() to notes.getString(it) },o.optInt("offset",0))
         }
     }
 }
@@ -186,6 +187,14 @@ internal class MyFiles(ctx: Context, private val session: Session,
         requireNotNull(BitmapFactory.decodeFile(file.path,opts)).recycle()
     }
 
+    fun text(book: ImportedBook): List<Block> {
+        checkOwner()
+        val blocks=LocalText.read(File(root,book.id+"/source"),book.kind)
+        checkOwner()
+        require(blocks.size==book.count)
+        return blocks
+    }
+
     fun render(book: ImportedBook, index: Int, zoom: Boolean): Bitmap {
         checkOwner()
         require(index in 0 until book.count)
@@ -298,6 +307,12 @@ internal class MyFiles(ctx: Context, private val session: Session,
             val ext=picked.name.substringAfterLast('.',"").lowercase()
             when (ext) {
                 in images -> pictures.add(picked)
+                "txt","html","htm","xhtml" -> attempt(picked.name,ext.uppercase()) { dir ->
+                    val source=File(dir,"source")
+                    copy(picked.open(),source,TEXT_LIMIT)
+                    active()
+                    LocalText.read(source,ext.uppercase()).size
+                }
                 "zip","cbz","pdf" -> attempt(picked.name,ext.uppercase()) { dir ->
                     val src=File(dir,"source")
                     copy(picked.open(),src,BOOK_LIMIT)

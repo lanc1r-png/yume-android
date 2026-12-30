@@ -109,6 +109,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import app.yume.android.data.Api
 import app.yume.android.data.Block
+import androidx.compose.runtime.rememberUpdatedState
 import app.yume.android.data.Chapter
 import app.yume.android.data.DownloadManager
 import app.yume.android.data.FavoritesStore
@@ -1054,4 +1055,20 @@ private fun HighlightDialog(titleKey: Int, chapter: Chapter, block: Int, blocks:
             }
         },
     )
+}
+
+/** Imported books reuse the 09 layout and position mapping without its site visit. */
+@Composable
+internal fun ImportedTextBody(title: String, blocks: List<Block>, at: NovelPosition, font: Float,
+                              visible: (NovelPosition)->Unit, note: (Int)->Unit) {
+    val colors=colorsFor(KV.getString("reader.theme","auto") ?: "auto",isSystemInDarkTheme())
+    val latest by rememberUpdatedState(visible)
+    val latestNote by rememberUpdatedState(note)
+    Box(Modifier.fillMaxSize().background(colors.bg)) {
+        ScrollBody(title,blocks,false,null,font,KV.getBool("reader.serif",false),
+            KV.getFloat("reader.lh",0.4f).coerceIn(0f,1.5f),colors,false,{},{},0,
+            bold=KV.getBool("reader.bold",false),justify=KV.getBool("reader.justify",false),
+            indent=KV.getBool("reader.indent",false),margin=KV.getFloat("reader.margin",24f).coerceIn(8f,48f),
+            position=at,revision=0,onVisible={ latest(it) },onLongBlock={ latestNote(it) })
+    }
 }
