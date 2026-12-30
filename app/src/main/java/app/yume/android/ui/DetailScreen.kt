@@ -442,14 +442,13 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
     }
 
     if (showBookmark) BookmarkSheet(t) { showBookmark = false }
-    if (showComments) {
-        CommentsSheet(
-            title = "Комментарии",
-            postId = t.id,
-            postType = site.postType,
-            onDismiss = { showComments = false },
-        )
-    }
+    CommentsSheet(
+        open = showComments,
+        title = t.displayTitle,
+        postId = t.id,
+        postType = site.postType,
+        onDismiss = { showComments = false },
+    )
 }
 
 @Composable

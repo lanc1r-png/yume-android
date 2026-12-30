@@ -570,7 +570,8 @@ object Api {
                     rawUrl(path, b)?.let { urls.add(it) }
                 }
                 val stable = J.s(p?.opt("id"))?.takeIf { it.isNotBlank() && it != "0" }
-                add(MangaPage(slot, urls.toList(), num(p?.opt("width")), num(p?.opt("height")), stable))
+                add(MangaPage(slot, urls.toList(), num(p?.opt("width")), num(p?.opt("height")), stable,
+                    J.int(p?.opt("post_page"))?.takeIf { it > 0 } ?: slot + 1))
             }
         }
     }
@@ -691,58 +692,34 @@ object Api {
 
     data class CommentsPage(val items: List<CommentItem>, val hasNext: Boolean?)
 
-    /** Какой тип поста сайт принял для комментариев (запоминаем, чтобы не перебирать каждый раз). */
-    private val commentTypeOk = HashMap<String, String>()
+    internal fun commentTypes(target: Discussion) =
+        (listOfNotNull(target.session.commentAliases[target.type]) + target.types).distinct()
 
-    fun commentTypes(postType: String): List<String> {
-        val guess = when (postType) {
-            "episode" -> listOf("episode", "episodes", "anime_episode", "animeEpisode", "anime-episode", "video", "chapter")
-            "chapter" -> listOf("chapter", "chapters", "manga_chapter", "ranobe_chapter", "book_chapter")
-            else -> listOf(postType)
-        }
-        return (listOfNotNull(commentTypeOk[postType]) + guess).distinct()
-    }
-
-    fun commentTypeWorked(postType: String, used: String) {
-        commentTypeOk[postType] = used
-    }
-
-    suspend fun comments(postId: Int, postType: String, page: Int): CommentsPage {
-        var text: String? = null
+    internal suspend fun comments(target: Discussion, batch: Int, parent: Int?): CommentsPage {
+        val session = target.session
+        session.checkCurrent()
+        val keys = if (parent == null) listOf("parent_comment")
+            else (listOfNotNull(session.replyKeys[target.type]) + listOf("parent_comment", "parent_id", "parent_comment_id")).distinct()
         var last: ApiException? = null
-        for (t in commentTypes(postType)) {
-            try {
-                text = raw(
-                    "/comments",
-                    listOf("post_id" to postId.toString(), "post_type" to t, "page" to page.toString()),
-                )
-                commentTypeWorked(postType, t)
-                break
-            } catch (e: ApiException) {
-                last = e
-                if (e.code != 422 && e.code != 400) throw e
+        val types = commentTypes(target)
+        for (alias in types) {
+            for (key in keys) {
+                try {
+                    val text = raw("/comments", target.query(batch, alias, parent, key), operation = session)
+                    val result = target.parse(J.parse(text), batch, parent)
+                    session.checkCurrent()
+                    session.commentAliases[target.type] = alias
+                    if (parent != null) session.replyKeys[target.type] = key
+                    return result
+                } catch (e: WrongReplyBranch) {
+                    if (key == keys.last()) throw e
+                } catch (e: ApiException) {
+                    if (e.code != 422 && e.code != 400) throw e
+                    last = e
+                }
             }
+            if (parent != null || batch > 1 || session.commentAliases.containsKey(target.type)) break
         }
-        if (text == null) throw last ?: ApiException(0, "Комментарии недоступны")
-        val root = J.parse(text)
-        val list = CommentParser.parse(root)
-        val meta = (root as? JSONObject)?.optJSONObject("meta")
-        return CommentsPage(list, meta?.opt("has_next_page") as? Boolean)
-    }
-
-    suspend fun commentReplies(postId: Int, postType: String, parentId: Int): List<CommentItem> {
-        for (key in listOf("parent_comment", "parent_id", "parent_comment_id")) {
-            try {
-                val text = raw(
-                    "/comments",
-                    listOf("post_id" to postId.toString(), "post_type" to (commentTypeOk[postType] ?: postType), key to parentId.toString()),
-                )
-                val list = CommentParser.parse(J.parse(text)).filter { it.id != parentId }
-                if (list.isNotEmpty()) return list
-            } catch (e: ApiException) {
-                // пробуем следующий вариант параметра
-            }
-        }
-        return emptyList()
+        throw last ?: ApiException(0, "Комментарии недоступны")
     }
 }

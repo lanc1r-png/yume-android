@@ -558,7 +558,6 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                         }
                     }) { Text(if (here != null) "★" else "☆", style = MaterialTheme.typography.titleLarge) }
                     IconButton(onClick = { showBookmarks = true }) { Icon(Icons.AutoMirrored.Filled.List, "Закладки и заметки") }
-                    IconButton(onClick = { showComments = true }) { Icon(Icons.Filled.Create, "Комментарии к главе") }
                 }
             }
         }
@@ -586,16 +585,15 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                         Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "В избранное")
                     }
                     IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, "Настройки чтения") }
+                    IconButton(onClick = { showComments = true }) { Icon(Icons.Filled.Create, "Комментарии к главе") }
                     IconButton(onClick = { index++ }, enabled = index < chapters.size - 1) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Следующая глава") }
                 }
             }
         }
     }
 
-    if (showComments) {
-        chapters.getOrNull(index)?.let { cur ->
-            CommentsSheet(title = "Комментарии к главе ${cur.number}", postId = cur.id, postType = "chapter", onDismiss = { showComments = false })
-        }
+    chapters.getOrNull(index)?.let { cur ->
+        CommentsSheet(open = showComments, title = "Комментарии к главе ${cur.number}", postId = cur.id, postType = "chapter", onDismiss = { showComments = false })
     }
 
     if (showChapters) {

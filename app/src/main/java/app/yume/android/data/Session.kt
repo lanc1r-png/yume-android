@@ -18,6 +18,8 @@ class Session(val owner: String, val site: Site, internal val access: String?) :
     companion object Key : CoroutineContext.Key<Session> {
         fun storageName(owner: String) = "yume03_$owner"
     }
+    internal val commentAliases = java.util.concurrent.ConcurrentHashMap<String, String>()
+    internal val replyKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
     val job = SupervisorJob()
     val background = CoroutineScope(job + Dispatchers.IO + this)
     fun checkCurrent() {
