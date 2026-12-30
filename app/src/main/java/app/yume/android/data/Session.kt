@@ -38,6 +38,7 @@ object Sessions {
         KV.select(Session.storageName(owner))
         Prefs.reload()
         current = Session(owner, Site.current, access)
+        AuthStore.restore(current)
     }
 
     // Only called on main, together with replacing the Compose subtree.

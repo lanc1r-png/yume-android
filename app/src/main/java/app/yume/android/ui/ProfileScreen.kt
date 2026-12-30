@@ -156,9 +156,7 @@ fun ProfileScreen() {
     }
 
     val model = remember(site, user?.id) { ProfileModel() }
-    LaunchedEffect(token, user?.id) {
-        if (user == null) AuthStore.refreshUser()
-    }
+    LaunchedEffect(token) { AuthStore.refreshUser() }
     LaunchedEffect(model, user?.id) {
         if (user != null) model.loadFolders()
     }
@@ -250,7 +248,11 @@ fun ProfileScreen() {
                 }
                 Text("Долгое нажатие на список — цвет и эмодзи", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                AuthStore.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                AuthStore.error?.let {
+                    Text(if (user == null) it else "Не удалось обновить профиль. Показаны сохранённые данные.",
+                        color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onClick = { scope.launch { AuthStore.refreshUser() } }) { Text("Повторить") }
+                }
             }
         }
         items(model.items, key = { it.id }) { t -> GridCard(t, onClick = { Nav.push(Route.Detail(t)) }) }

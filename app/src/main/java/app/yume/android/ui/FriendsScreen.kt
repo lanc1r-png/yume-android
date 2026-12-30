@@ -78,14 +78,15 @@ private fun OnlineDot(online: Boolean?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun FriendsScreen(onClose: () -> Unit) {
+fun FriendsScreen(load: suspend (Int) -> Unit = { FriendsModel.load(it) }, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var addText by remember { mutableStateOf("") }
     var addError by remember { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
     val uid = AuthStore.user?.id
 
-    LaunchedEffect(uid) { if (uid != null) FriendsModel.load(uid) }
+    val session = remember { app.yume.android.data.Sessions.current }
+    LaunchedEffect(uid) { if (uid != null && session === app.yume.android.data.Sessions.current) load(uid) }
 
     if (syncing && uid != null) {
         FriendsSyncScreen(uid, onClose = { syncing = false })
@@ -109,6 +110,7 @@ fun FriendsScreen(onClose: () -> Unit) {
                 } else {
                     scope.launch {
                         val f = FriendParser.detail(id)
+                        session.checkCurrent()
                         if (f == null) addError = "Профиль не найден" else {
                             if (!LocalFriends.contains(id)) LocalFriends.toggle(f)
                             addText = ""
@@ -120,7 +122,11 @@ fun FriendsScreen(onClose: () -> Unit) {
         }
         addError?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (FriendsModel.loading) Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        if (list.isEmpty() && !FriendsModel.loading) {
+        if (FriendsModel.failed && uid != null) {
+            Text("Не удалось обновить весь список друзей", Modifier.padding(horizontal = 16.dp))
+            TextButton(onClick = { scope.launch { session.checkCurrent(); load(uid) } }) { Text("Повторить") }
+        }
+        if (list.isEmpty() && !FriendsModel.loading && !FriendsModel.failed) {
             CenterMessage("Друзей пока нет. Нажмите «Синхронизировать» или добавьте по ID.")
             if (FriendsModel.debug.isNotEmpty()) {
                 Text(FriendsModel.debug, Modifier.padding(16.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

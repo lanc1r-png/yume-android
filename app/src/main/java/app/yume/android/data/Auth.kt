@@ -1,6 +1,8 @@
 package app.yume.android.data
 
 import android.content.Context
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.content.SharedPreferences
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -35,6 +37,35 @@ object AuthStore {
     var error by mutableStateOf<String?>(null)
 
     private var secure: SharedPreferences? = null
+    private const val PROFILE = "profile.last.v1"
+    private var revision = 0L
+    internal var confirmed by mutableStateOf(false)
+        private set
+
+    internal fun restore(session: Session) {
+        revision++
+        error = null
+        if (confirmed && user?.let { session.owner == "user-" + it.id } == true) return
+        confirmed = false
+        user = runCatching {
+            val raw = KV.getString(PROFILE, null) ?: return@runCatching null
+            val o = JSONObject(raw)
+            val f = Friend.fromJson(o) ?: return@runCatching null
+            require(f.id > 0 && session.owner == "user-" + f.id)
+            ProfileUser(f.id, f.username, f.avatar, f.level, f.streak, J.int(o.opt("maxStreak")), f.premium, f.cover)
+        }.getOrNull()
+    }
+
+    private fun publish(session: Session, profile: ProfileUser) {
+        session.checkCurrent()
+        require(session.owner == "user-" + profile.id)
+        val cached = Friend(profile.id, profile.username, profile.avatar, profile.cover,
+            level = profile.level, streak = profile.streak, premium = profile.premium).toJson()
+        KV.putString(PROFILE, cached.put("maxStreak", profile.maxStreak).toString())
+        user = profile
+        confirmed = true
+        error = null
+    }
 
     fun init(ctx: Context) {
         secure = try {
@@ -97,26 +128,37 @@ object AuthStore {
         return null
     }
 
-    suspend fun refreshUser(candidate: String? = null, refresh: String? = null) {
+    suspend fun refreshUser(candidate: String? = null, refresh: String? = null,
+        fetch: (suspend (String) -> String)? = null) {
         val session = Sessions.current
         val access = candidate ?: session.access ?: return
+        val ticket = ++revision
         try {
-            val root = J.parse(Api.raw("/auth/me", operation = session, candidate = candidate)) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
+            val raw = fetch?.invoke("/auth/me") ?: Api.raw("/auth/me", operation = session, candidate = candidate)
+            currentCoroutineContext().ensureActive()
+            session.checkCurrent()
+            if (ticket != revision) return
+            val root = J.parse(raw) as? JSONObject ?: throw ApiException(0, "Некорректный ответ")
             val d = root.optJSONObject("data") ?: root
             val id = J.int(d.opt("id")) ?: throw ApiException(0, "Нет данных профиля")
             val st = d.optJSONObject("login_streak")
             if (id <= 0) throw ApiException(0, "Нет данных профиля")
             session.checkCurrent()
             val owner = "user-$id"
+            if (candidate == null && session.owner != "pending" && session.owner != owner)
+                throw ApiException(0, "Профиль другого аккаунта")
+            val name = J.str(d.opt("username")) ?: J.str(d.opt("name"))
+                ?: throw ApiException(0, "Нет имени профиля")
             if (candidate != null || owner != session.owner) {
                 secure?.edit()?.putString("lib.token", access)?.putString("lib.owner", owner)
                     ?.putString("lib.refresh", refresh)?.apply()
                 token = access
                 Sessions.switch(owner, access)
             }
-            user = ProfileUser(
+            val active = Sessions.current
+            val profile = ProfileUser(
                 id = id,
-                username = J.str(d.opt("username")) ?: J.str(d.opt("name")) ?: "Профиль",
+                username = name,
                 avatar = J.url(d.opt("avatar")),
                 level = J.int(d.opt("level")) ?: J.int(d.optJSONObject("user_level")?.opt("level")),
                 streak = J.int(st?.opt("login_streak")) ?: J.int(d.opt("login_streak")),
@@ -124,10 +166,10 @@ object AuthStore {
                 premium = d.optJSONObject("premium")?.optBoolean("enabled") ?: false,
                 cover = deepCover(d, 0),
             )
-            error = null
-            if (user?.cover == null) loadCover(id)
+            publish(active, profile.copy(cover = profile.cover ?: user?.takeIf { it.id == id }?.cover))
+            if (profile.cover == null) loadCover(id, active, revision, fetch)
         } catch (e: ApiException) {
-            if (session !== Sessions.current) return
+            if (session !== Sessions.current || ticket != revision) return
             if (candidate == null && (e.code == 401 || e.code == 403)) {
                 signOut()
                 error = "Сессия закончилась, войдите снова"
@@ -135,7 +177,7 @@ object AuthStore {
                 error = e.message
             }
         } catch (e: java.io.IOException) {
-            if (session === Sessions.current) error = "Нет соединения"
+            if (session === Sessions.current && ticket == revision) error = "Нет соединения"
         }
     }
 
@@ -156,14 +198,21 @@ object AuthStore {
         return null
     }
 
-    private suspend fun loadCover(id: Int) {
+    private suspend fun loadCover(id: Int, session: Session, ticket: Long, fetch: (suspend (String) -> String)?) {
         for (fields in listOf(emptyList(), listOf("background"), listOf("cover"), listOf("banner"))) {
             try {
-                val root = J.parse(Api.raw("/user/$id", fields.map { "fields[]" to it })) as? JSONObject ?: continue
+                session.checkCurrent()
+                if (ticket != revision) return
+                val raw = fetch?.invoke("/user/$id") ?: Api.raw("/user/$id", fields.map { "fields[]" to it }, operation = session)
+                currentCoroutineContext().ensureActive()
+                session.checkCurrent()
+                if (ticket != revision || user?.id != id) return
+                val root = J.parse(raw) as? JSONObject ?: continue
                 val d = root.optJSONObject("data") ?: root
                 val u = deepCover(d, 0)
                 if (u != null) {
-                    user = user?.copy(cover = u)
+                    if (d.has("id") && J.int(d.opt("id")) != id) return
+                    user?.let { publish(session, it.copy(cover = u)) }
                     return
                 }
             } catch (e: ApiException) {

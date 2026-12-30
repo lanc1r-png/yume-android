@@ -124,8 +124,8 @@ fun YumeApp() {
     androidx.compose.runtime.LaunchedEffect(Prefs.platform, favorites.map { it.id }) {
         app.yume.android.data.FavUpdater.refreshIfDue()
     }
-    androidx.compose.runtime.LaunchedEffect(app.yume.android.data.AuthStore.user?.id) {
-        if (app.yume.android.data.AuthStore.user != null) app.yume.android.data.SiteListSync.syncAll()
+    androidx.compose.runtime.LaunchedEffect(app.yume.android.data.AuthStore.user?.id, app.yume.android.data.AuthStore.confirmed) {
+        if (app.yume.android.data.AuthStore.confirmed) app.yume.android.data.SiteListSync.syncAll()
     }
     val dark = when (Prefs.theme) {
         "light" -> false
