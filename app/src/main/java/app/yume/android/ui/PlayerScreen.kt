@@ -237,7 +237,10 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             p.setMediaItem(item, cursor.millis)
             p.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (cursor.active && player === p) playing = isPlaying
+                    if (cursor.active && player === p) {
+                        playing = isPlaying
+                        if (isPlaying) app.yume.android.data.ActivityStore.record(title, episode.id, episode.title)
+                    }
                 }
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {

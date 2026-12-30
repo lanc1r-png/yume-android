@@ -213,12 +213,12 @@ object HistoryStore {
 
     fun recordChapter(title: Title, chapterId: Int, chapterTitle: String) {
         current.record(title, chapterId, chapterTitle)
-        if (!Site.current.isManga) ActivityStore.record("novels", chapterId)
+        if (!Site.current.isManga) ActivityStore.record(title, chapterId, chapterTitle)
     }
 
     fun recordEpisode(title: Title, ep: EpisodeShort) {
         current.record(title, ep.id, ep.title)
-        ActivityStore.record("episodes", ep.id)
+        // Activity starts only once Media3 actually plays.
     }
     fun remove(titleId: Int) = current.remove(titleId)
     fun clear() = current.clear()

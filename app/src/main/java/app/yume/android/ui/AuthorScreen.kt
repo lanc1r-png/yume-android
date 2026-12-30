@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -109,7 +112,7 @@ fun AuthorScreen(route: Route.Author) {
             } else if (model.items.isEmpty() && !model.loading) {
                 item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("Тайтлов не найдено") }
             }
-            items(model.items, key = { it.id }) { t -> GridCard(t, onClick = { Nav.push(Route.Detail(t)) }) }
+            items(model.items.filter { ProfilePrivacy.state.allows(app.yume.android.data.Site.current,it.id) }, key = { it.id }) { t -> GridCard(t, onClick = { Nav.push(Route.Detail(t)) }) }
             if (model.loading) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

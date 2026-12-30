@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import android.annotation.SuppressLint
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -288,6 +291,7 @@ fun FriendProfileScreen(route: Route.FriendProfile, onClose: () -> Unit) {
 
     LaunchedEffect(route.friend.id) {
         FriendParser.detail(friend.id)?.let { friend = friend.merge(it) }
+        if (site == Site.HENTAI) return@LaunchedEffect
         try {
             val all = AuthStore.folders(friend.id)
             folders = all.filter { (it.count ?: 1) > 0 }.ifEmpty { all }
@@ -347,7 +351,7 @@ fun FriendProfileScreen(route: Route.FriendProfile, onClose: () -> Unit) {
                 OutlinedButton(onClick = { LocalFriends.toggle(friend); inList = !inList }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (inList) "В моём списке друзей" else "Добавить в свой список")
                 }
-                Text("Списки · ${site.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (site != Site.HENTAI) Text("Списки · ${site.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (f in folders) {
                         FilterChip(selected = selected == f.id, onClick = { selected = f.id }, label = { Text(f.name + (f.count?.let { " $it" } ?: "")) })
@@ -356,7 +360,7 @@ fun FriendProfileScreen(route: Route.FriendProfile, onClose: () -> Unit) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        items(items, key = { it.id }) { t -> GridCard(t, onClick = { Nav.push(Route.Detail(t)) }) }
+        items(items.filter { ProfilePrivacy.state.shared(site,it.id) }, key = { it.id }) { t -> GridCard(t, onClick = { Nav.push(Route.Detail(t)) }) }
         if (loading) item(span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }

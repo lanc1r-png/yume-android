@@ -1,5 +1,8 @@
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -80,7 +83,7 @@ internal fun UniversalResults(raw: String, mode: SearchMode, revision: Int) {
     val session = remember { Sessions.current }
     val query = raw.trim()
     var author by remember(query, mode) { mutableStateOf<NamedItem?>(null) }
-    key(session, query, mode, revision, author) {
+    key(session, query, mode, revision, author, ProfilePrivacy.state) {
         val sites = remember { Discovery.sources(session.site) }
         val scope = rememberCoroutineScope()
         val people = remember { Results<NamedItem>(session) { it.id } }
@@ -169,9 +172,9 @@ internal fun UniversalResults(raw: String, mode: SearchMode, revision: Int) {
                     for (site in sites) {
                         val result = sources.getValue(site)
                         item { Text(site.title, style = MaterialTheme.typography.titleLarge) }
-                        val hits = result.rows.map { SearchHit(site, it) }.filterNot { it.key in localKeys }
+                        val hits = result.rows.filter { ProfilePrivacy.state.allows(site,it.id) }.map { SearchHit(site, it) }.filterNot { it.key in localKeys }
                         items(hits, key = { it.key }) { HitRow(it) }
-                        if (hits.isEmpty() && result.rows.isNotEmpty()) item { Text("Уже показано в библиотеке") }
+                        if (hits.isEmpty() && result.rows.any { ProfilePrivacy.state.allows(site,it.id) }) item { Text("Уже показано в библиотеке") }
                         item { More(result) { scope.launch { load(site) } } }
                     }
                 }

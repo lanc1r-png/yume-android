@@ -13,7 +13,9 @@ import java.util.Locale
 object ActivityStore {
     fun invalidate() { daysCache = null; version++ }
     private const val KEY = "activity.v1"
-    data class Day(val episodes: Int = 0, val manga: Int = 0, val novels: Int = 0)
+    data class Day(val episodes: Int = 0, val manga: Int = 0, val novels: Int = 0, val parts: List<String> = emptyList()) {
+        val total get() = episodes + manga + novels
+    }
 
     var version by mutableIntStateOf(0)
         private set
@@ -27,37 +29,83 @@ object ActivityStore {
         JSONObject()
     }
 
-    fun record(kind: String, id: Int) {
+    fun record(title: Title, id: Int, label: String, time: Long = System.currentTimeMillis()) {
+        val site = Sessions.current.site
+        if (site == Site.HENTAI || Sessions.current.owner == "pending" || id <= 0 || title.id <= 0) return
+        val kind = when (site) {
+            Site.ANIME -> "episodes"
+            Site.RANOBE -> "novels"
+            else -> "manga"
+        }
         val root = load()
-        val day = dayKey()
+        val day = dayKey(time)
         val d = root.optJSONObject(day) ?: JSONObject()
         val seen = d.optJSONArray("seen") ?: JSONArray()
-        val tag = Site.current.key + ":$kind:$id"
-        for (i in 0 until seen.length()) if (seen.optString(i) == tag) return
-        seen.put(tag)
-        d.put("seen", seen)
-        d.put(kind, d.optInt(kind) + 1)
-        root.put(day, d)
-        // хранить дольше полугода незачем
-        val cutoff = dayKey(System.currentTimeMillis() - 200L * 86400_000)
-        val it = root.keys()
-        val old = ArrayList<String>()
-        while (it.hasNext()) { val k = it.next(); if (k < cutoff) old.add(k) }
-        old.forEach { root.remove(it) }
-        KV.putString(KEY, root.toString())
-        version++
+        val tag = "${site.key}:$kind:${title.id}:$id"
+        val legacy = "${site.key}:$kind:$id"
+        for (i in 0 until seen.length()) if (seen.optString(i) in listOf(tag, legacy)) return
+        val details = d.optJSONObject("details") ?: JSONObject()
+        details.put(tag, title.displayTitle.take(160) + " · " + label.take(120))
+        d.put("details",details).put("seen",seen.put(tag)).put(kind,d.optInt(kind)+1)
+        root.put(day,d)
+        KV.putString(KEY,root.toString())
+        invalidate()
+    }
+
+    internal fun filtered(raw: String, policy: Visibility): JSONObject {
+        val root = JSONObject(raw)
+        val result = JSONObject()
+        for (date in root.keys()) {
+            if (runCatching { java.time.LocalDate.parse(date) }.isFailure) continue
+            val source = root.optJSONObject(date) ?: continue
+            val seen = source.optJSONArray("seen") ?: continue
+            val d = JSONObject()
+            val details = JSONObject()
+            val tags = linkedSetOf<String>()
+            for (i in 0 until seen.length()) {
+                val tag = seen.optString(i)
+                val parts = tag.split(':')
+                if (parts.size !in 3..4 || (parts.last().toIntOrNull() ?: 0) <= 0) continue
+                val site = Site.entries.firstOrNull { it.key == parts[0] } ?: continue
+                val kind = when (site) {
+                    Site.ANIME -> "episodes"
+                    Site.MANGA -> "manga"
+                    Site.RANOBE -> "novels"
+                    Site.HENTAI -> continue
+                }
+                if (parts[1] != kind) continue
+                if (parts.size == 3 && policy.restricted(site)) continue
+                if (parts.size == 4 && !policy.shared(site,parts[2].toIntOrNull() ?: continue)) continue
+                if (!tags.add(tag)) continue
+                d.put(kind,d.optInt(kind)+1)
+                if (parts.size == 4) source.optJSONObject("details")?.optString(tag)?.takeIf { it.isNotBlank() }
+                    ?.let { details.put(tag,it) }
+            }
+            if (tags.isNotEmpty()) result.put(date,d.put("seen",JSONArray(tags.toList())).put("details",details))
+        }
+        return result
+    }
+
+    fun streak(days: Map<String, Day>, today: java.time.LocalDate = java.time.LocalDate.now()): Int {
+        var cursor = if (today.toString() in days) today else today.minusDays(1)
+        var count = 0
+        while (cursor.toString() in days) { count++; cursor = cursor.minusDays(1) }
+        return count
     }
 
     fun days(): Map<String, Day> {
         @Suppress("UNUSED_VARIABLE") val v = version
         if (daysVersion == version) daysCache?.let { return it }
-        val root = load()
+        val policy = ProfilePrivacy.state
+        val root = filtered(load().toString(),policy)
         val out = HashMap<String, Day>()
         val it = root.keys()
         while (it.hasNext()) {
             val k = it.next()
             val d = root.optJSONObject(k) ?: continue
-            out[k] = Day(d.optInt("episodes"), d.optInt("manga"), d.optInt("novels"))
+            val details = d.getJSONObject("details")
+            val parts = if (policy.show(Section.HISTORY)) details.keys().asSequence().map { details.getString(it) }.toList() else emptyList()
+            out[k] = Day(d.optInt("episodes"), d.optInt("manga"), d.optInt("novels"), parts)
         }
         daysCache = out
         daysVersion = version
@@ -97,6 +145,7 @@ object UserGenreStats {
             loadedAt.remove(site.key)
             null
         } ?: return genres(site)
+        session.checkCurrent()
         val list = parse(root)
         if (list.isNotEmpty()) {
             cache[site.key] = list

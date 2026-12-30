@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -134,7 +137,7 @@ fun FavoritesScreen() {
     var renameText by remember { mutableStateOf("") }
     val sort = FavSort.of(sortKey)
     val folders = SiteFolders.get(site)
-    val all = FavoritesStore.items.toList()
+    val all = FavoritesStore.items.filter { ProfilePrivacy.state.allows(site,it.id) }
     @Suppress("UNUSED_VARIABLE") val namesTick = FavNames.version
 
     LaunchedEffect(site) {

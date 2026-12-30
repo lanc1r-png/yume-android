@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +62,7 @@ fun agoText(sec2001: Double): String {
 @Composable
 fun NewInFavoritesScreen(onClose: () -> Unit) {
     val unit = if (Site.current.isBook) "гл." else "сер."
-    val favs = FavoritesStore.items.toList()
+    val favs = FavoritesStore.items.filter { ProfilePrivacy.state.allows(Site.current,it.id) }
     LaunchedEffect(Unit) { FavUpdater.refreshIfDue() }
     val failed = favs.filter { FavUpdater.state(it).failed != null }
     val checked = favs.count { FavUpdater.state(it).checked != null }

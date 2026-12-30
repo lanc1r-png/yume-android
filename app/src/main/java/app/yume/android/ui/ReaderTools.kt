@@ -1,5 +1,8 @@
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import android.content.pm.ActivityInfo
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,7 +83,7 @@ internal fun PageActions(session: Session, title: Title, visit: ReaderVisit?, sh
                 chapterLabel = visit.chapter.title, position = anchor.slot, isText = false,
                 snippet = "Страница " + (anchor.slot + 1), pageId = anchor.stable, fraction = anchor.fraction))
         }) { Text("Добавить закладку") }
-        TextButton(onClick = { export(url) }) { Text("Сохранить оригинал") }
+        if (ProfilePrivacy.state.shared(session.site,title.id)) TextButton(onClick = { export(url) }) { Text("Сохранить оригинал") }
     }
     for (b in BookmarkStore.forTitle(key).filter { !it.isText }) {
         Row(verticalAlignment = Alignment.CenterVertically) {

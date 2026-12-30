@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -159,7 +162,7 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                     BackCircle({ Nav.pop() }, Modifier.padding(start = 8.dp))
                 },
                 actions = {
-                    t.siteUrl?.let { url ->
+                    if (ProfilePrivacy.state.shared(site,t.id)) t.siteUrl?.let { url ->
                         IconButton(onClick = {
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -240,7 +243,7 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                     }
                 }
             }
-            item { Annotation(t) }
+            item { Annotation(t); TitlePrivacy(t) }
 
             t.genres?.takeIf { it.isNotEmpty() }?.let { g ->
                 item {

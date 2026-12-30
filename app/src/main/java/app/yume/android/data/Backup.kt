@@ -72,9 +72,18 @@ object Backup {
                 .also { BackupFormat.inspect(it, owner) }
         }
 
+        fun external(): ByteArray {
+            session.checkCurrent()
+            val values = prefs.all
+            val bytes = encode(externalSnapshot(values))
+            session.checkCurrent()
+            check(values[Visibility.KEY] == prefs.all[Visibility.KEY]) { "Настройки приватности изменились. Повторите экспорт." }
+            return bytes
+        }
+
         fun save(): Boolean {
-            val bytes = try {
-                encode().also { atomic(File(local, FILE_NAME), it) }
+            try {
+                atomic(File(local, FILE_NAME), encode())
             } catch (e: Exception) {
                 prefs.edit().putBoolean(LOCAL_FAILED, true).apply()
                 throw e
@@ -82,6 +91,7 @@ object Backup {
             prefs.edit().putBoolean(LOCAL_FAILED, false).apply()
             val path = prefs.getString(FOLDER, null) ?: return true
             val saved = runCatching {
+                val bytes = external()
                 val previous = prefs.getString(LAST_FILE, null)
                 if (previous != null) {
                     val same = runCatching {
@@ -150,10 +160,10 @@ object Backup {
         it.save()
     }
 
-    suspend fun export(ctx: Context, uri: Uri) = io(ctx) { checkedWrite(ctx, uri, it.encode()) }
+    suspend fun export(ctx: Context, uri: Uri) = io(ctx) { checkedWrite(ctx, uri, it.external()) }
     suspend fun share(ctx: Context): File = io(ctx) {
         val dir = File(ctx.cacheDir, "share").also { it.mkdirs() }
-        File(dir, "Yume-${UUID.randomUUID()}.plist").also { file -> atomic(file, it.encode()) }
+        File(dir, "Yume-${UUID.randomUUID()}.plist").also { file -> atomic(file, it.external()) }
     }
 
     internal class Preview(val session: Session, val plan: BackupFormat.Plan)

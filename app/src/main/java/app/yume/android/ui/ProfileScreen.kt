@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import android.annotation.SuppressLint
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -131,6 +134,7 @@ private class ProfileModel {
 fun ProfileScreen() {
     val token = AuthStore.token
     val user = AuthStore.user
+    val privacy = ProfilePrivacy.state
     val site = Site.of(Prefs.platform)
     val scope = rememberCoroutineScope()
 
@@ -148,6 +152,7 @@ fun ProfileScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(onClick = { Nav.push(Route.Login()) }, shape = RoundedCornerShape(16.dp)) { Text("Войти через сайт") }
+            ProfileControls()
             AuthStore.error?.let {
                 Text(it, Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error)
             }
@@ -155,10 +160,11 @@ fun ProfileScreen() {
         return
     }
 
-    val model = remember(site, user?.id) { ProfileModel() }
+    val lists = site != Site.HENTAI && privacy.show(Section.LISTS)
+    val model = remember(site, user?.id, lists) { ProfileModel() }
     LaunchedEffect(token) { AuthStore.refreshUser() }
     LaunchedEffect(model, user?.id) {
-        if (user != null) model.loadFolders()
+        if (user != null && lists) model.loadFolders()
     }
     val gridState = rememberLazyGridState()
     LaunchedEffect(gridState, model) {
@@ -177,14 +183,20 @@ fun ProfileScreen() {
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(20.dp))) {
+                Text("Профиль", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(vertical = 12.dp))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)) {
+                if (privacy.show(Section.MEDIA)) Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(24.dp))) {
                     val hm = ProfileLook.activeHeader
                     if (hm != null) ProfileMediaView(hm, Modifier.fillMaxSize()) else RemoteImage(user?.cover, Modifier.fillMaxSize())
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (privacy.show(Section.MEDIA)) {
                     val am = ProfileLook.activeAvatar
                     if (am != null) ProfileMediaView(am, Modifier.size(64.dp).clip(CircleShape))
                     else RemoteImage(user?.avatar, Modifier.size(64.dp).clip(CircleShape))
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(user?.username ?: "Профиль", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         val bits = ArrayList<String>()
@@ -197,15 +209,16 @@ fun ProfileScreen() {
                     }
                     OutlinedButton(onClick = { AuthStore.signOut() }) { Text("Выйти") }
                 }
+                }
                 val ctx = androidx.compose.ui.platform.LocalContext.current
-                val total = model.folders.sumOf { it.count ?: 0 }
+                val total = if (privacy.restricted(site)) 0 else model.folders.sumOf { it.count ?: 0 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (total > 0) {
                         Text("Библиотека: $total тайтлов", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                     } else {
                         Box(Modifier.weight(1f))
                     }
-                    user?.let { u ->
+                    if (site != Site.HENTAI && privacy.hidden.isEmpty() && privacy.off.isEmpty()) user?.let { u ->
                         OutlinedButton(onClick = {
                             val i = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -223,7 +236,9 @@ fun ProfileScreen() {
                 if (lookSheet) ProfileAppearanceSheet(onClose = { lookSheet = false })
                 var styleFolder by remember { mutableStateOf<BookmarkFolder?>(null) }
                 styleFolder?.let { FolderStyleSheet(it, onClose = { styleFolder = null }) }
-                ProfileShowcase(total)
+                ProfileControls()
+                if (site != Site.HENTAI) ProfileShowcase()
+                if (lists) {
                 Text("Мои списки · ${site.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (f in model.folders) {
@@ -242,12 +257,13 @@ fun ProfileScreen() {
                                 .combinedClickable(onClick = { scope.launch { model.select(f.id) } }, onLongClick = { styleFolder = f })
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         ) {
-                            Text((st?.emoji?.let { "$it " } ?: "") + f.name + (f.count?.let { " $it" } ?: ""), style = MaterialTheme.typography.labelLarge)
+                            Text((st?.emoji?.let { "$it " } ?: "") + f.name + (f.count?.takeUnless { privacy.restricted(site) }?.let { " $it" } ?: ""), style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
                 Text("Долгое нажатие на список — цвет и эмодзи", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
                 AuthStore.error?.let {
                     Text(if (user == null) it else "Не удалось обновить профиль. Показаны сохранённые данные.",
                         color = MaterialTheme.colorScheme.error)
@@ -255,12 +271,12 @@ fun ProfileScreen() {
                 }
             }
         }
-        items(model.items, key = { it.id }) { t -> GridCard(t, onClick = { Nav.push(Route.Detail(t)) }) }
+        items(model.items.filter { lists && privacy.shared(site,it.id) }, key = { it.id }) { t -> GridCard(t, onClick = { Nav.push(Route.Detail(t)) }) }
         if (model.loading) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
-        } else if (model.items.isEmpty() && model.error == null && user != null) {
+        } else if (model.items.isEmpty() && model.error == null && user != null && lists) {
             item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("В этом списке пока пусто") }
         }
     }

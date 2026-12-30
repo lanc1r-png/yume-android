@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -228,7 +231,7 @@ fun CatalogScreen() {
             try {
                 for (page in List(3) { Random.nextInt(2, 26) } + 1) {
                     val pick = try {
-                        Api.catalog(f, page, session).items.randomOrNull()
+                        Api.catalog(f, page, session).items.filter { ProfilePrivacy.state.allows(site,it.id) }.randomOrNull()
                     } catch (e: app.yume.android.data.ApiException) {
                         if (e.code == 404 && page != 1) continue else throw e
                     }
@@ -314,7 +317,7 @@ fun CatalogScreen() {
                     item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("Ничего не найдено") }
                 }
 
-                items(CatalogModel.items, key = { it.id }) { t ->
+                items(CatalogModel.items.filter { ProfilePrivacy.state.allows(site,it.id) }, key = { it.id }) { t ->
                     Column {
                         GridCard(t, onClick = { Nav.push(Route.Detail(t)) })
                         if (Parts.saved(site, t) != null) ResumeAction(SearchHit(site, t))
@@ -358,7 +361,7 @@ private fun BottomSearch(modifier: Modifier, onSubmit: () -> Unit, onPickHistory
         modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp + lift),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (CatalogModel.query.isEmpty() && SearchHistory.items.isNotEmpty()) {
+        if (ProfilePrivacy.state.hidden.isEmpty() && CatalogModel.query.isEmpty() && SearchHistory.items.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(SearchHistory.items.toList()) { q ->
                     FilterChip(selected = false, onClick = { onPickHistory(q) }, label = { Text(q) })

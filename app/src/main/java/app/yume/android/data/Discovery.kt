@@ -175,7 +175,7 @@ internal object LibrarySearch {
         val all = KV.all()
         return sites.flatMap { site ->
             val titles = linkedMapOf<Int, Title>()
-            fun include(t: Title) { titles.putIfAbsent(t.id, t) }
+            fun include(t: Title) { if (ProfilePrivacy.state.allows(site,t.id)) titles.putIfAbsent(t.id, t) }
             FavoritesStore.forSite(site).items.forEach(::include)
             HistoryStore.forSite(site).items.forEach { include(it.title) }
             DownloadManager.visible.filter { it.key.site == site && it.phase == Phase.READY }.forEach { include(it.book.title) }
