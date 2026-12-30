@@ -3,6 +3,8 @@ package app.yume.android.data
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal class WrongReplyBranch : Exception("Сайт не указал ветку ответов")
+
 internal data class Discussion(
     val session: Session,
     val postId: Int,
@@ -26,7 +28,11 @@ internal data class Discussion(
         add("post_id" to postId.toString())
         add("post_type" to alias)
         add("page" to batch.toString())
-        postPage?.let { add("post_page" to it.toString()) }
+        postPage?.let {
+            add("post_page" to it.toString())
+            add("sort_by" to "id")
+            add("sort_type" to "desc")
+        }
         parent?.let { add(parentKey to it.toString()) }
     }
 
@@ -36,12 +42,27 @@ internal data class Discussion(
             parent?.let { put("parent_comment", it) }
         }
 
+    fun document(text: String, parent: Int?, root: Int?, level: Int): JSONObject {
+        val paragraphs = JSONArray()
+        for (line in text.lines()) {
+            val p = JSONObject().put("type", "paragraph")
+            if (line.isNotEmpty()) p.put("content", JSONArray().put(JSONObject().put("type", "text").put("text", line)))
+            paragraphs.put(p)
+        }
+        return body(text, parent)
+            .put("comment", JSONObject().put("type", "doc").put("content", paragraphs))
+            .put("parent_comment", parent ?: JSONObject.NULL)
+            .put("root_id", root ?: JSONObject.NULL)
+            .put("comment_level", level)
+            .put("attachments", JSONArray())
+    }
+
     private fun checkScope(row: JSONObject) {
         require(Discovery.accepts(session.site, row)) { "Неверный источник обсуждения" }
         if (!row.isNull("post_id")) require(J.int(row.opt("post_id")) == postId)
         if (!row.isNull("post_type")) require(J.str(row.opt("post_type")) in types)
-        if (postPage != null && !row.isNull("post_page")) {
-            require(J.int(row.opt("post_page")) == postPage) { "Сайт не разделил обсуждения по страницам" }
+        if (postPage != null && (!row.isNull("post_page") || !row.isNull("chapter_page"))) {
+            require((J.int(row.opt("post_page")) ?: J.int(row.opt("chapter_page"))) == postPage) { "Сайт не разделил обсуждения по страницам" }
         }
     }
 
@@ -92,12 +113,14 @@ internal data class Discussion(
         collect(data, null, 0)
         val items = if (parent == null) results.values.toList() else {
             val descendants = mutableSetOf(parent)
-            repeat(24) {
+            for (depth in 1..24) {
+                val before = descendants.size
                 for ((id, row) in results) if (row.parent in descendants) descendants.add(id)
+                if (descendants.size == before) break
             }
             val matching = results.values.filter { it.id != parent && it.id in descendants }
             if (matching.isEmpty() && results.isNotEmpty()) {
-                require(results.size == 1 && parent in results) { "Сайт не указал ветку ответов" }
+                if (results.size != 1 || parent !in results) throw WrongReplyBranch()
             }
             matching
         }

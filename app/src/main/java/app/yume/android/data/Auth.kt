@@ -260,15 +260,17 @@ object AuthStore {
 
     // ---- Комментарии ----
 
-    internal suspend fun sendComment(text: String, target: Discussion, parent: Int?): String? {
+    internal suspend fun sendComment(text: String, target: Discussion, parent: Int?, root: Int?, level: Int): String? {
         val session = target.session
         session.checkCurrent()
         if (session.access == null) return "Сначала войдите во вкладке «Профиль»"
+        val doc = target.document(text, parent, root, level)
         val base = target.body(text, parent)
         val alt = JSONObject(base.toString()).put("is_spoiler", false).put("attachments", JSONArray())
         var last = ""
-        for (t in Api.commentTypes(target)) {
-            for (b in listOf(base, alt)) {
+        val types = session.commentAliases[target.type]?.let { listOf(it) } ?: target.types
+        for (t in types) {
+            for (b in listOf(doc, base, alt)) {
                 try {
                     b.put("post_type", t)
                     Api.raw("/comments", operation = session, method = "POST", json = b)
@@ -287,8 +289,8 @@ object AuthStore {
         session.checkCurrent()
         if (session.access == null) return "Сначала войдите во вкладке «Профиль»"
         val attempts = listOf(
-            "/comments/$commentId/vote" to JSONObject().put("type", "up"),
             "/comments/$commentId/vote" to JSONObject().put("vote", 1),
+            "/comments/$commentId/vote" to JSONObject().put("type", "up"),
             "/comments/$commentId/like" to JSONObject(),
         )
         var last = ""

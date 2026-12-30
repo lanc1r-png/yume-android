@@ -47,6 +47,11 @@ class Discussion07Test {
         assertEquals("2", q["page"])
         assertEquals("55", q["parent_comment"])
         assertEquals(17, current.body("тест", 55).getInt("post_page"))
+        val document = current.document("первая\nвторая", 55, 33, 2)
+        assertEquals("первая\nвторая", J.text(document.get("comment")).trim())
+        assertEquals(17, document.getInt("post_page"))
+        assertEquals(33, document.getInt("root_id"))
+        assertEquals(2, document.getInt("comment_level"))
         val whole = target.copy(postPage = null)
         assertFalse(whole.query(1, "chapter", null, "").toMap().containsKey("post_page"))
         assertFalse(whole.body("тест", null).has("post_page"))
@@ -129,6 +134,52 @@ class Discussion07Test {
         }
         assertTrue(runCatching { late.open() }.exceptionOrNull() is CancellationException)
         assertTrue(late.rows.isEmpty())
+    }
+
+    @Test fun chapterChangeCancelsReplyAndKeepsExpansion() {
+        init()
+        val chapter = androidx.compose.runtime.mutableIntStateOf(42)
+        var cancelled = false
+        var requests = 0
+        val loader: CommentLoader = { target, _, parent ->
+            when {
+                target.postId == 43 -> Api.CommentsPage(listOf(item(90)), false)
+                parent == null -> Api.CommentsPage(listOf(item(1).copy(replyCount = 2)), false)
+                ++requests == 1 -> try { awaitCancellation() } finally { cancelled = true }
+                else -> Api.CommentsPage(listOf(item(2,1), item(2,1), item(3,1)), false)
+            }
+        }
+        val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            compose.mainClock.autoAdvance = false
+            host.get().setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalCommentLoader provides loader) {
+                        CommentsSheet("Обсуждение", chapter.intValue, "chapter", true) {}
+                    }
+                }
+            }
+            fun settle() {
+                compose.mainClock.advanceTimeBy(700)
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(700)
+            }
+            settle()
+            compose.onNodeWithText("Ответы (2)").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.runOnIdle { chapter.intValue = 43 }
+            settle()
+            assertTrue(cancelled)
+            compose.onNodeWithText("Сообщение 90").assertExists()
+            compose.onNodeWithText("Сообщение 1").assertDoesNotExist()
+            compose.runOnIdle { chapter.intValue = 42 }
+            settle()
+            compose.onNodeWithText("Скрыть ответы").assertExists()
+            compose.onNodeWithText("Ещё ответы").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.onAllNodesWithText("Сообщение 2").assertCountEquals(1)
+            assertEquals(2, requests)
+        } finally { host.pause().stop().destroy() }
     }
 
     @Test fun readerSwitchCancelRetryAndReturn() {

@@ -711,12 +711,14 @@ object Api {
                     session.commentAliases[target.type] = alias
                     if (parent != null) session.replyKeys[target.type] = key
                     return result
+                } catch (e: WrongReplyBranch) {
+                    if (key == keys.last()) throw e
                 } catch (e: ApiException) {
                     if (e.code != 422 && e.code != 400) throw e
                     last = e
                 }
             }
-            if (parent != null || batch > 1 || target.postPage != null) break
+            if (parent != null || batch > 1 || session.commentAliases.containsKey(target.type)) break
         }
         throw last ?: ApiException(0, "Комментарии недоступны")
     }

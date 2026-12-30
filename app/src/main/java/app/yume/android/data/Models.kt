@@ -238,7 +238,7 @@ data class CommentItem(
                 rawReplies?.length() ?: 0,
                 J.int(d.opt("comments_count")) ?: J.int(d.opt("replies_count")) ?: J.int(d.opt("children_count")) ?: 0,
             )
-            return CommentItem(id, text, username, avatar, up, down, J.date(created), created, count, null, J.int(d.opt("post_page"))?.takeIf { it > 0 })
+            return CommentItem(id, text, username, avatar, up, down, J.date(created), created, count, null, (J.int(d.opt("post_page")) ?: J.int(d.opt("chapter_page")))?.takeIf { it > 0 })
         }
     }
 }

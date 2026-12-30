@@ -443,12 +443,12 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
 
     if (showBookmark) BookmarkSheet(t) { showBookmark = false }
     CommentsSheet(
-            open = showComments,
-            title = t.displayTitle,
-            postId = t.id,
-            postType = site.postType,
-            onDismiss = { showComments = false },
-        )
+        open = showComments,
+        title = t.displayTitle,
+        postId = t.id,
+        postType = site.postType,
+        onDismiss = { showComments = false },
+    )
 }
 
 @Composable

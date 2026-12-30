@@ -18,6 +18,7 @@ internal class CommentCursor {
     var error by mutableStateOf<String?>(null)
     var finished by mutableStateOf(false)
     var previous = emptySet<Int>()
+    var refreshFailed = false
 }
 
 internal class CommentsModel(val target: Discussion, private val fetch: CommentLoader) {
@@ -65,9 +66,10 @@ internal class CommentsModel(val target: Discussion, private val fetch: CommentL
 
     suspend fun more(parent: Int? = null, refresh: Boolean = false) {
         val cursor = if (parent == null) main else branches.getOrPut(parent) { CommentCursor() }
-        if (cursor.loading || (cursor.finished && !refresh)) return
+        if (cursor.loading || (cursor.finished && !refresh && !cursor.refreshFailed)) return
         val ticket = generation
-        val page = if (refresh) 1 else cursor.page
+        val reload = refresh || cursor.refreshFailed
+        val page = if (reload) 1 else cursor.page
         cursor.loading = true
         cursor.error = null
         try {
@@ -77,20 +79,22 @@ internal class CommentsModel(val target: Discussion, private val fetch: CommentL
             target.session.checkCurrent()
             if (ticket != generation) return
             val ids = result.items.map { it.id }.toSet()
-            val repeated = ids == cursor.previous && !refresh
+            val repeated = ids == cursor.previous && !reload
             for (row in result.items) {
                 val old = rows[row.id]
                 rows[row.id] = if (old?.parent != null && row.parent == null) row.copy(parent = old.parent) else row
             }
-            cursor.previous = ids
-            if (!refresh) {
+            cursor.refreshFailed = false
+            if (!reload || cursor.page == 1) {
+                cursor.previous = ids
                 cursor.page++
-                cursor.finished = result.hasNext == false || ids.isEmpty() || repeated
-            }
+                cursor.finished = result.hasNext == false || (result.hasNext == null && (ids.isEmpty() || repeated))
+            } else if (result.hasNext == true) cursor.finished = false
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (ticket == generation && target.session === Sessions.current) {
+                cursor.refreshFailed = reload
                 cursor.error = if (e is ApiException) e.message ?: "Ошибка запроса"
                     else "Не удалось загрузить обсуждение"
             }
@@ -119,11 +123,18 @@ internal class CommentsModel(val target: Discussion, private val fetch: CommentL
         if (sending || draft.isBlank()) return
         val ticket = generation
         val parent = replyTo
-        val destination = if (target.type == "chapter" && target.session.site.isManga && target.postPage == null)
-            target.copy(postPage = parent?.postPage) else target
         sending = true
         try {
-            val error = AuthStore.sendComment(draft.trim(), destination, parent?.id)
+            var root = parent
+            var level = if (parent == null) 0 else 1
+            val path = mutableSetOf<Int>()
+            while (root != null && path.add(root.id) && level < 24) {
+                root = root.parent?.let(rows::get) ?: break
+                level++
+            }
+            val destination = if (target.type == "chapter" && target.session.site.isManga && target.postPage == null)
+                target.copy(postPage = parent?.postPage ?: root?.postPage) else target
+            val error = AuthStore.sendComment(draft.trim(), destination, parent?.id, root?.id, level)
             currentCoroutineContext().ensureActive()
             if (ticket != generation) return
             sendError = error
@@ -131,7 +142,10 @@ internal class CommentsModel(val target: Discussion, private val fetch: CommentL
                 draft = ""
                 replyTo = null
                 invalidate()
-                if (parent != null) expanded[parent.id] = true
+                if (parent != null) {
+                    expanded[parent.id] = true
+                    if (parent.replyCount == 0) rows[parent.id] = parent.copy(replyCount = 1)
+                }
                 more(parent?.id, refresh = true)
             }
         } catch (e: CancellationException) { throw e }

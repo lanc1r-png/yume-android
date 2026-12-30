@@ -29,6 +29,12 @@ internal fun CommentsSheet(
     val cache = remember(session) { DiscussionCache() }
     var whole by remember(session, postType, postId) { mutableStateOf(false) }
     if (!open) return
+    if (postId <= 0) {
+        ModalBottomSheet(onDismissRequest = onDismiss) {
+            CenterMessage("Идентификатор обсуждения недоступен", Modifier.padding(24.dp))
+        }
+        return
+    }
     val available = remember(pageNumbers) { pageNumbers.distinct() }
     var selected by remember(session, postId, sourcePage) { mutableStateOf(sourcePage) }
     val page = selected?.takeIf { it in available }
@@ -39,7 +45,7 @@ internal fun CommentsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.navigationBarsPadding().imePadding().fillMaxWidth()) {
             Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold)
+                fontWeight = FontWeight.Bold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (page != null) {
                 val index = available.indexOf(page)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
