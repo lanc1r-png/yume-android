@@ -83,9 +83,9 @@ internal class MyFiles(ctx: Context, private val session: Session,
             file.finishWrite(out)
         } catch (e: Throwable) { file.failWrite(out); throw e }
     }
-    fun list(): List<LocalBook> {
+    suspend fun list(): List<LocalBook> = gate.withLock {
         checkOwner()
-        return root.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
+        root.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
             .mapNotNull { dir ->
                 try {
                     val raw = AtomicFile(File(dir,"book.json")).readFully()
@@ -101,15 +101,49 @@ internal class MyFiles(ctx: Context, private val session: Session,
     }
 
     private fun <T> pdf(file: File, block: (PdfRenderer)->T): T {
+        RandomAccessFile(file,"r").use { input ->
+            require(input.readInt()==0x25504446 && input.read()==45)
+            val tail=ByteArray(min(input.length(),1024L).toInt())
+            input.seek(input.length()-tail.size)
+            input.readFully(tail)
+            require("%%EOF" in tail.decodeToString())
+        }
         return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             PdfRenderer(fd).use(block)
         }
     }
+    // Check the end record before ZipFile allocates the central directory.
+    // Multi-disk, ZIP64 and unusually large metadata are outside the mobile import limits.
+    private fun checkDirectory(src: File) {
+        RandomAccessFile(src,"r").use { file ->
+            val end=ByteArray(min(file.length(),65557L).toInt())
+            file.seek(file.length()-end.size)
+            file.readFully(end)
+            fun u16(i: Int)=(end[i].toInt() and 255) or ((end[i+1].toInt() and 255) shl 8)
+            fun u32(i: Int)=u16(i)+65536L*u16(i+2)
+            val offset=(end.size-22 downTo 0).first {
+                u32(it)==0x06054b50L && it+22+u16(it+20)==end.size
+            }
+            require(u32(offset+4)==0L && u16(offset+8)==u16(offset+10))
+            require(u16(offset+10) in 1..PAGE_LIMIT*2 && u32(offset+12)<=4*MB)
+            require(u32(offset+16)+u32(offset+12)==file.length()-end.size+offset)
+        }
+    }
+
     private fun verifyImage(file: File) {
         val size = BitmapFactory.Options().apply { inJustDecodeBounds=true }
         BitmapFactory.decodeFile(file.path,size)
         require(size.outWidth in 1..65535 && size.outHeight in 1..65535 &&
             size.outWidth.toLong()*size.outHeight <= 120_000_000)
+        RandomAccessFile(file,"r").use { input ->
+            when (size.outMimeType) {
+                "image/png" -> { input.seek(input.length()-8); require(input.readInt()==0x49454e44 && input.readInt()==0xae426082.toInt()) }
+                "image/jpeg" -> { input.seek(input.length()-2); require(input.readUnsignedShort()==0xffd9) }
+                "image/webp" -> { input.seek(4); require(Integer.reverseBytes(input.readInt()).toLong()+8==input.length()) }
+                "image/gif" -> { input.seek(input.length()-1); require(input.read()==0x3b) }
+                else -> error("Неподдерживаемый формат")
+            }
+        }
         val opts = BitmapFactory.Options().apply {
             inSampleSize=1
             while (max(size.outWidth,size.outHeight)>1024*inSampleSize) inSampleSize*=2
@@ -198,10 +232,12 @@ internal class MyFiles(ctx: Context, private val session: Session,
                 check(stage.renameTo(File(root,id)))
                 committed++
             } catch (e: CancellationException) { throw e }
+            catch (_: OutOfMemoryError) { rejected++ }
             catch (_: Exception) { rejected++ }
             finally { if (stage.exists()) stage.deleteRecursively() }
         }
         fun unzip(src: File, dir: File): Int {
+            checkDirectory(src)
             ZipFile(src).use { zip ->
                 require(zip.size() in 1..PAGE_LIMIT*2)
                 val names=hashSetOf<String>()
