@@ -403,7 +403,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             error = null
             try {
                 val r = load?.invoke(episode.id) ?: Api.variants(episode.id, title.id, session)
-                ensureActive()
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!cursor.active) return
                 variants = r.variants
                 val first = variants.firstOrNull { it.title == lastVoice && it.player == lastSource }
