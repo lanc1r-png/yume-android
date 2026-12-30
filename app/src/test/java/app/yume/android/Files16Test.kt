@@ -330,7 +330,7 @@ class Files16Test {
                 tap("story.html")
                 until { compose.onAllNodesWithText("Маяк",substring=true).fetchSemanticsNodes().isNotEmpty() }
                 compose.mainClock.advanceTimeBy(800)
-                compose.onRoot().performTouchInput { swipeUp() }
+                compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
                 compose.mainClock.advanceTimeBy(2000)
                 until { runBlocking { shelf.list().single().offset>0 } }
                 tap("А+")
@@ -342,7 +342,9 @@ class Files16Test {
                 until { runBlocking { shelf.list().single().notes[0]=="Вернуться" } }
                 val at=runBlocking { shelf.list().single().offset }
                 assertTrue(at>0)
+                until { compose.onAllNodesWithText("Сохранить").fetchSemanticsNodes().isEmpty() }
                 compose.runOnIdle { host.get().onBackPressedDispatcher.onBackPressed() }
+                until { compose.onAllNodesWithText("Файлы").fetchSemanticsNodes().isNotEmpty() }
                 tap("story.html")
                 until { compose.onAllNodesWithText("Вернуться").fetchSemanticsNodes().isNotEmpty() }
                 compose.mainClock.advanceTimeBy(800)
