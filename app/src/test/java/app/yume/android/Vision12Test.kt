@@ -121,10 +121,12 @@ class Vision12Test {
     }
 
     private fun waitForText(label: String) {
-        compose.waitUntil(15000) {
+        try { compose.waitUntil(15000) {
             compose.mainClock.advanceTimeBy(100)
             compose.waitForIdle()
             compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        } } catch (timeout: Throwable) {
+            throw AssertionError(label+" — "+compose.onAllNodes(hasText("",substring=true)).fetchSemanticsNodes().map { it.config },timeout)
         }
     }
     private fun tap(label: String) {

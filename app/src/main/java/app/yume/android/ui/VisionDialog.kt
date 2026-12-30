@@ -98,19 +98,19 @@ private fun DrawScope.render(image: VisionImage, area: Area): Area {
 @Composable
 internal fun VisionDialog(page: VisionPage, direction: Boolean, close: () -> Unit) {
     val ctx=LocalContext.current
-    key(page) {
-        var image by remember { mutableStateOf<VisionImage?>(null) }
-        fun failed() {
-            close()
-            Toast.makeText(ctx,"Фрагмент недоступен. Открыта обычная страница.",Toast.LENGTH_SHORT).show()
-        }
-        LaunchedEffect(Unit) {
-            try { image=withContext(Dispatchers.IO) { page.decode(ctx) } }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed() }
-            catch (_: OutOfMemoryError) { failed() }
-        }
-        Dialog(onDismissRequest=close, properties=DialogProperties(usePlatformDefaultWidth=false)) {
+    Dialog(onDismissRequest=close, properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        key(page) {
+            var image by remember { mutableStateOf<VisionImage?>(null) }
+            fun failed() {
+                close()
+                Toast.makeText(ctx,"Фрагмент недоступен. Открыта обычная страница.",Toast.LENGTH_SHORT).show()
+            }
+            LaunchedEffect(Unit) {
+                try { image=withContext(Dispatchers.IO) { page.decode(ctx) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { failed() }
+                catch (_: OutOfMemoryError) { failed() }
+            }
             Surface(Modifier.fillMaxSize()) {
                 val loaded=image
                 if (loaded==null) Box(contentAlignment=Alignment.Center) { CircularProgressIndicator() }
