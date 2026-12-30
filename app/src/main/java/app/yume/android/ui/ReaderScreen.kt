@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -334,9 +333,6 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
                     Text("Следующая глава")
                 }
             }
-            TextButton(onClick = { showComments = true }, modifier = Modifier.padding(top = 6.dp)) {
-                Text("Комментарии к главе", color = Color.White.copy(alpha = 0.85f))
-            }
         }
     }
 
@@ -430,7 +426,6 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
                 }
                 IconButton(onClick = { showChapters = true }) { Icon(Icons.AutoMirrored.Filled.List, "Главы", tint = Color.White) }
                 IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.MoreVert, "Режим чтения", tint = Color.White) }
-                IconButton(onClick = { showComments = true }) { Icon(Icons.Filled.Send, "Комментарии", tint = Color.White) }
             }
         }
 
@@ -458,6 +453,9 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                 )
+                TextButton(enabled = chapter != null && !loading, onClick = { autoOn = false; showComments = true }) {
+                    Text("Комментарии", color = Color.White)
+                }
                 IconButton(onClick = { go(1) }, enabled = index + 1 < chapters.size) {
                     Icon(Icons.Filled.KeyboardArrowRight, "Следующая глава", tint = Color.White)
                 }
@@ -561,8 +559,11 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
         MangaChapterPicker(chapters, index, title.readKey, onPick = { index = it; showChapters = false }, onClose = { showChapters = false })
     }
 
-    if (showComments && chapter != null) {
+    if (chapter != null) {
         CommentsSheet(
+            open = showComments && !loading,
+            sourcePage = pages.getOrNull(shown)?.postPage,
+            pageNumbers = remember(pages) { pages.map { it.postPage } },
             title = "Глава ${chapter.number}",
             postId = chapter.id,
             postType = "chapter",

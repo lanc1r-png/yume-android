@@ -1,281 +1,178 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package app.yume.android.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import app.yume.android.data.Api
-import app.yume.android.data.AuthStore
-import app.yume.android.data.CommentItem
-import kotlinx.coroutines.CancellationException
+import app.yume.android.data.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-enum class CommentSort(val title: String) { NEW("Новые"), POPULAR("Популярные") }
-
-class CommentsModel(private val postId: Int, private val postType: String) {
-    val items = mutableStateListOf<CommentItem>()
-    var loading by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
-    var sort by mutableStateOf(CommentSort.NEW)
-    var replyTo by mutableStateOf<CommentItem?>(null)
-    val replies = mutableStateMapOf<Int, List<CommentItem>>()
-    val loadingReplies = mutableStateListOf<Int>()
-    private var page = 1
-    var finished by mutableStateOf(false)
-        private set
-
-    suspend fun reloadFirst() {
-        items.clear()
-        replies.clear()
-        page = 1
-        finished = false
-        loadMore()
-    }
-
-    fun sorted(): List<CommentItem> = when (sort) {
-        CommentSort.NEW -> items.sortedWith(compareByDescending<CommentItem> { it.created }.thenByDescending { it.id })
-        CommentSort.POPULAR -> items.sortedWith(compareByDescending<CommentItem> { it.up }.thenByDescending { it.created })
-    }
-
-    suspend fun setSort(s: CommentSort) {
-        sort = s
-        if (s == CommentSort.POPULAR) {
-            var n = 0
-            while (!finished && n < 4) {
-                loadMore()
-                n++
+@Composable
+internal fun CommentsSheet(
+    title: String, postId: Int, postType: String, open: Boolean,
+    sourcePage: Int? = null, pageNumbers: List<Int> = emptyList(), onDismiss: () -> Unit,
+) {
+    val session = Sessions.current
+    val cache = remember(session) { DiscussionCache() }
+    var whole by remember(session, postType, postId) { mutableStateOf(false) }
+    if (!open) return
+    val available = remember(pageNumbers) { pageNumbers.distinct() }
+    var selected by remember(session, postId, sourcePage) { mutableStateOf(sourcePage) }
+    val page = selected?.takeIf { it in available }
+    val target = Discussion(session, postId, postType, if (whole) null else page)
+    val loader = LocalCommentLoader.current
+    val model = remember(target) { cache.get(target, loader) }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        Column(Modifier.navigationBarsPadding().imePadding().fillMaxWidth()) {
+            Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold)
+            if (page != null) {
+                val index = available.indexOf(page)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(!whole, { whole = false }, label = { Text("Эта страница") })
+                    FilterChip(whole, { whole = true }, label = { Text("Вся глава") })
+                }
+                if (!whole) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(enabled = index > 0, onClick = { selected = available[index - 1] }) { Text("Назад") }
+                    Text("Страница $page", style = MaterialTheme.typography.titleMedium)
+                    TextButton(enabled = index < available.lastIndex, onClick = { selected = available[index + 1] }) { Text("Далее") }
+                }
             }
-        }
-    }
-
-    suspend fun loadMore() {
-        if (loading || finished) return
-        loading = true
-        try {
-            val r = Api.comments(postId, postType, page)
-            val known = items.map { it.id }.toSet()
-            val fresh = r.items.filter { it.id !in known }
-            items.addAll(fresh)
-            page += 1
-            if (fresh.isEmpty() || r.hasNext == false) finished = true
-            error = null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            finished = true
-            if (items.isEmpty()) error = e.message ?: "Не удалось загрузить комментарии"
-        } finally {
-            loading = false
-        }
-    }
-
-    suspend fun loadReplies(c: CommentItem) {
-        loadingReplies.add(c.id)
-        try {
-            val known = items.map { it.id }.toSet()
-            replies[c.id] = Api.commentReplies(postId, postType, c.id).filter { it.id !in known }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            replies[c.id] = emptyList()
-        } finally {
-            loadingReplies.remove(c.id)
+            key(target) { DiscussionBody(model) { cache.invalidateOthers(target) } }
         }
     }
 }
 
 @Composable
-fun CommentsSheet(title: String, postId: Int, postType: String, onDismiss: () -> Unit) {
-    val model = remember(postId, postType) { CommentsModel(postId, postType) }
+private fun ColumnScope.DiscussionBody(model: CommentsModel, invalidate: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(model) { model.loadMore() }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last ->
-            if (model.items.isNotEmpty() && last >= model.items.size - 3) model.loadMore()
+    val list = model.lists.getValue(model.sort)
+    DisposableEffect(model) { onDispose { model.detach() } }
+    LaunchedEffect(model) { model.open() }
+    LaunchedEffect(model, list) {
+        snapshotFlow {
+            val info = list.layoutInfo
+            list.isScrollInProgress && list.firstVisibleItemIndex > 0 &&
+                (info.visibleItemsInfo.lastOrNull()?.index ?: -1) >= info.totalItemsCount - 3
+        }.collect { nearEnd ->
+            if (nearEnd && model.main.error == null && model.rows.isNotEmpty()) model.more()
         }
     }
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
-        Column(Modifier.navigationBarsPadding()) {
-            Text(
-                title,
-                modifier = Modifier.padding(horizontal = 16.dp),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (s in CommentSort.entries) {
-                    FilterChip(
-                        selected = model.sort == s,
-                        onClick = { scope.launch { model.setSort(s) } },
-                        label = { Text(s.title) },
-                    )
-                }
-            }
-            var draft by remember { mutableStateOf("") }
-            var sendError by remember { mutableStateOf<String?>(null) }
-            var sending by remember { mutableStateOf(false) }
-            if (AuthStore.token == null) {
-                Text(
-                    "Чтобы писать комментарии, войдите во вкладке «Профиль».",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                model.replyTo?.let { r ->
-                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Ответ для ${r.username}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        TextButton(onClick = { model.replyTo = null }) { Text("Отмена") }
-                    }
-                }
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Ваш комментарий") },
-                        maxLines = 4,
-                    )
-                    TextButton(
-                        enabled = draft.isNotBlank() && !sending,
-                        onClick = {
-                            scope.launch {
-                                sending = true
-                                val err = AuthStore.sendComment(draft.trim(), postId, postType, model.replyTo?.id)
-                                sending = false
-                                if (err == null) {
-                                    draft = ""
-                                    sendError = null
-                                    model.replyTo = null
-                                    model.reloadFirst()
-                                } else {
-                                    sendError = err
-                                }
-                            }
-                        },
-                    ) { Text("Отправить") }
-                }
-                sendError?.let {
-                    Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxWidth().height(520.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val err = model.error
-                if (err != null && model.items.isEmpty()) {
-                    item {
-                        CenterMessage(err, retryText = "Повторить", onRetry = { scope.launch { model.loadMore() } })
-                    }
-                } else if (model.items.isEmpty() && !model.loading) {
-                    item { CenterMessage("Комментариев пока нет") }
-                }
-                items(model.sorted(), key = { it.id }) { c -> CommentRow(c, model, depth = 0) }
-                if (model.loading) {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                }
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (sort in CommentSort.entries) {
+            FilterChip(model.sort == sort, { model.sort = sort }, label = { Text(sort.title) })
+        }
+    }
+    if (model.target.session.access == null) {
+        Text("Чтобы писать комментарии, войдите во вкладке «Профиль».",
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        model.replyTo?.let { reply ->
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Ответ для " + reply.username, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                TextButton(enabled = !model.sending, onClick = { model.replyTo = null }) { Text("Отмена") }
             }
         }
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(model.draft, { model.draft = it }, enabled = !model.sending,
+                modifier = Modifier.weight(1f), placeholder = { Text("Ваш комментарий") }, maxLines = 3)
+            TextButton(enabled = model.draft.isNotBlank() && !model.sending && !model.main.loading &&
+                model.replyTo?.let { model.branch(it.id)?.loading } != true,
+                onClick = { scope.launch { model.send(invalidate) } }) { Text("Отправить") }
+        }
+        model.sendError?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
+    }
+    val tree = model.threads()
+    val roots = model.roots(tree)
+    LazyColumn(state = list, modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 180.dp, max = 520.dp),
+        contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (roots.isEmpty() && model.main.finished && model.main.error == null) {
+            item { CenterMessage("Комментариев пока нет") }
+        }
+        for (root in roots) thread(root, tree, model, scope, 0)
+        item(key = "more") { More(model.main, null) { scope.launch { model.more() } } }
     }
 }
 
-@Composable
-private fun CommentRow(c: CommentItem, model: CommentsModel, depth: Int) {
-    val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
-    val children = if (c.replies.isEmpty()) (model.replies[c.id] ?: emptyList()) else c.replies
-
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RemoteImage(c.avatar, Modifier.size(38.dp).clip(CircleShape))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun LazyListScope.thread(
+    c: CommentItem, tree: Map<Int?, List<CommentItem>>, model: CommentsModel, scope: CoroutineScope, depth: Int,
+) {
+    val children = tree[c.id].orEmpty()
+    val count = maxOf(c.replyCount, children.size)
+    val expanded = model.expanded[c.id] == true
+    item(key = c.id) {
+        Surface(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(2) * 16).dp),
+            shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RemoteImage(c.avatar, Modifier.size(36.dp).clip(CircleShape))
+                    Column(Modifier.weight(1f)) {
                         Text(c.username, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(c.date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(c.text, style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        var liked by remember { mutableStateOf(false) }
-                        TextButton(onClick = {
-                            scope.launch {
-                                if (AuthStore.like(c.id) == null) liked = true
-                            }
-                        }) { Text("👍 ${c.up + if (liked) 1 else 0}") }
-                        if (c.down > 0) {
-                            Text("👎 ${c.down}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (AuthStore.token != null) {
-                            TextButton(onClick = { model.replyTo = c }) { Text("Ответить") }
-                        }
-                        if (c.replyCount > 0) {
-                            TextButton(onClick = {
-                                expanded = !expanded
-                                if (expanded && children.isEmpty()) scope.launch { model.loadReplies(c) }
-                            }) {
-                                Text(if (expanded) "Скрыть ответы" else "Ответы (${c.replyCount})")
-                            }
-                        }
+                        Text(c.date, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-            }
-            if (expanded) {
-                if (c.id in model.loadingReplies) CircularProgressIndicator(Modifier.size(24.dp))
-                Column(
-                    Modifier.padding(start = if (depth < 2) 18.dp else 0.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (r in children) CommentRow(r, model, depth + 1)
+                Text(c.text, style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    val liked = model.liked[c.id] == true
+                    TextButton(enabled = model.target.session.access != null && c.id !in model.voting && !liked,
+                        onClick = { scope.launch { model.like(c) } }) { Text("👍 " + (c.up + if (liked) 1 else 0)) }
+                    if (c.down > 0) Text("👎 " + c.down, style = MaterialTheme.typography.labelMedium)
+                    if (model.target.session.access != null) TextButton(enabled = !model.sending,
+                        onClick = { model.replyTo = c }) { Text("Ответить") }
+                    if (count > 0 && depth < 24) TextButton(onClick = {
+                        model.expanded[c.id] = !expanded
+                        if (!expanded && children.size < count && model.branch(c.id) == null) {
+                            scope.launch { model.more(c.id) }
+                        }
+                    }) { Text(if (expanded) "Скрыть ответы" else "Ответы ($count)") }
                 }
             }
+        }
+    }
+    if (expanded && depth < 24) {
+        for (child in children) thread(child, tree, model, scope, depth + 1)
+        val cursor = model.branch(c.id)
+        if (cursor != null) item(key = "branch-" + c.id) {
+            More(cursor, children.size) { scope.launch { model.more(c.id) } }
+        }
+    }
+}
+
+@Composable
+private fun More(cursor: CommentCursor, children: Int?, load: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        when {
+            cursor.loading -> CircularProgressIndicator(Modifier.size(28.dp))
+            cursor.error != null -> {
+                Text(cursor.error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = load) {
+                    Text(when {
+                        children != null -> "Повторить загрузку ответов"
+                        cursor.page > 1 -> "Повторить загрузку продолжения"
+                        else -> "Повторить"
+                    })
+                }
+            }
+            !cursor.finished -> TextButton(onClick = load) { Text(if (children == null) "Ещё комментарии" else "Ещё ответы") }
+            children == 0 -> Text("Ответов пока нет")
         }
     }
 }

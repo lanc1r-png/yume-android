@@ -519,8 +519,8 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit) {
         }
     }
 
-    if (showComments && episode != null) {
-        CommentsSheet(title = "Комментарии к серии", postId = episode.id, postType = "episode", onDismiss = { showComments = false })
+    if (episode != null) {
+        CommentsSheet(open = showComments, title = "Комментарии к серии " + episode.number.orEmpty(), postId = episode.id, postType = "episode", onDismiss = { showComments = false })
     }
 }
 

@@ -260,22 +260,22 @@ object AuthStore {
 
     // ---- Комментарии ----
 
-    suspend fun sendComment(text: String, postId: Int, postType: String, parent: Int?): String? {
-        if (token == null) return "Сначала войдите во вкладке «Профиль»"
-        val session = Sessions.current
-        val base = JSONObject().put("comment", text).put("post_id", postId).put("post_type", postType)
-        if (parent != null) base.put("parent_comment", parent)
+    internal suspend fun sendComment(text: String, target: Discussion, parent: Int?): String? {
+        val session = target.session
+        session.checkCurrent()
+        if (session.access == null) return "Сначала войдите во вкладке «Профиль»"
+        val base = target.body(text, parent)
         val alt = JSONObject(base.toString()).put("is_spoiler", false).put("attachments", JSONArray())
         var last = ""
-        for (t in Api.commentTypes(postType)) {
+        for (t in Api.commentTypes(target)) {
             for (b in listOf(base, alt)) {
                 try {
                     b.put("post_type", t)
                     Api.raw("/comments", operation = session, method = "POST", json = b)
-                    Api.commentTypeWorked(postType, t)
+                    session.commentAliases[target.type] = t
                     return null
                 } catch (e: ApiException) {
-                    if (e.code == 429) return e.message
+                    if (e.code !in listOf(400, 422, 405)) return e.message ?: "Ошибка отправки"
                     last = e.message ?: ""
                 }
             }
@@ -283,9 +283,9 @@ object AuthStore {
         return last
     }
 
-    suspend fun like(commentId: Int): String? {
-        if (token == null) return "Сначала войдите во вкладке «Профиль»"
-        val session = Sessions.current
+    internal suspend fun like(commentId: Int, session: Session): String? {
+        session.checkCurrent()
+        if (session.access == null) return "Сначала войдите во вкладке «Профиль»"
         val attempts = listOf(
             "/comments/$commentId/vote" to JSONObject().put("type", "up"),
             "/comments/$commentId/vote" to JSONObject().put("vote", 1),
@@ -297,7 +297,7 @@ object AuthStore {
                 Api.raw(path, operation = session, method = "POST", json = body)
                 return null
             } catch (e: ApiException) {
-                if (e.code == 429) return e.message
+                if (e.code !in listOf(400, 404, 405, 422)) return e.message ?: "Ошибка оценки"
                 last = e.message ?: ""
             }
         }

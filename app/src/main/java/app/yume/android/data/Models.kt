@@ -179,7 +179,7 @@ data class WatchProgress(val position: Double, val duration: Double, val updated
     val finished: Boolean get() = duration > 0 && position / duration > 0.92
 }
 
-data class MangaPage(val id: Int, val urls: List<String>, val width: Float, val height: Float, val stable: String? = null) {
+data class MangaPage(val id: Int, val urls: List<String>, val width: Float, val height: Float, val stable: String? = null, val postPage: Int = id + 1) {
     val ratio: Float get() = if (width > 0f && height > 0f) height / width else 0f
 }
 
@@ -216,10 +216,11 @@ data class CommentItem(
     val date: String,
     val created: String,
     val replyCount: Int,
-    val replies: List<CommentItem>,
+    val parent: Int?,
+    val postPage: Int?,
 ) {
     companion object {
-        fun from(d: JSONObject, extra: List<CommentItem> = emptyList()): CommentItem? {
+        fun from(d: JSONObject): CommentItem? {
             val id = J.int(d.opt("id")) ?: return null
             val raw = J.clean(d.opt("comment")) ?: J.clean(d.opt("content"))
                 ?: J.clean(d.opt("text")) ?: J.clean(d.opt("body"))
@@ -233,61 +234,11 @@ data class CommentItem(
             val down = J.int(votes?.opt("down")) ?: J.int(d.opt("dislikes_count")) ?: 0
             val created = J.str(d.opt("created_at")) ?: J.str(d.opt("date")) ?: ""
             val rawReplies = d.optJSONArray("replies") ?: d.optJSONArray("children") ?: d.optJSONArray("comments")
-            val parsed = rawReplies.objects().mapNotNull { from(it) } + extra
             val count = maxOf(
-                parsed.size,
+                rawReplies?.length() ?: 0,
                 J.int(d.opt("comments_count")) ?: J.int(d.opt("replies_count")) ?: J.int(d.opt("children_count")) ?: 0,
             )
-            return CommentItem(id, text, username, avatar, up, down, J.date(created), created, count, parsed)
+            return CommentItem(id, text, username, avatar, up, down, J.date(created), created, count, null, J.int(d.opt("post_page"))?.takeIf { it > 0 })
         }
-    }
-}
-
-/**
- * Ответ сервера может быть списком или объектом со вложенными массивами:
- * собираем все комментарии, где бы они ни лежали, и выстраиваем ветки по parent_comment.
- */
-object CommentParser {
-    private fun collect(v: Any?, out: MutableList<JSONObject>) {
-        when (v) {
-            is JSONObject -> {
-                if (J.int(v.opt("id")) != null && v.has("comment")) {
-                    out.add(v)
-                    return
-                }
-                val keys = ArrayList<String>()
-                val it = v.keys()
-                while (it.hasNext()) keys.add(it.next())
-                keys.sort()
-                for (k in keys) collect(v.opt(k), out)
-            }
-            is JSONArray -> for (i in 0 until v.length()) collect(v.opt(i), out)
-            else -> {}
-        }
-    }
-
-    fun parse(root: Any?): List<CommentItem> {
-        val raw = ArrayList<JSONObject>()
-        collect(root, raw)
-        val seen = HashSet<Int>()
-        val unique = raw.filter { d -> J.int(d.opt("id"))?.let { seen.add(it) } ?: false }
-        val ids = unique.mapNotNull { J.int(it.opt("id")) }.toSet()
-        val children = HashMap<Int, MutableList<JSONObject>>()
-        val tops = ArrayList<JSONObject>()
-        for (d in unique) {
-            val p = J.int(d.opt("parent_comment"))
-            if (p != null && p != J.int(d.opt("id")) && p in ids) {
-                children.getOrPut(p) { mutableListOf() }.add(d)
-            } else {
-                tops.add(d)
-            }
-        }
-
-        fun build(d: JSONObject, depth: Int): CommentItem? {
-            val id = J.int(d.opt("id")) ?: 0
-            val kids = if (depth < 6) (children[id] ?: emptyList<JSONObject>()).mapNotNull { build(it, depth + 1) } else emptyList()
-            return CommentItem.from(d, kids)
-        }
-        return tops.mapNotNull { build(it, 0) }
     }
 }
