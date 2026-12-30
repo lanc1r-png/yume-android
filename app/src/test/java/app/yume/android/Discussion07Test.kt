@@ -109,10 +109,11 @@ class Discussion07Test {
         assertEquals(2, model.roots(model.threads()).size)
         val cache = DiscussionCache()
         val source = cache.get(model.target, Api::comments)
-        source.lists.getValue(CommentSort.NEW).requestScrollToItem(4, 10)
+        source.savePosition(CommentSort.NEW, 4, 10)
         source.draft = "мой текст"
         assertSame(source, cache.get(model.target, Api::comments))
-        assertEquals(4, source.lists.getValue(CommentSort.NEW).firstVisibleItemIndex)
+        assertEquals(4 to 10, source.position(CommentSort.NEW))
+        assertEquals(0 to 0, source.position(CommentSort.POPULAR))
         assertEquals("", cache.get(model.target.copy(postPage = null), Api::comments).draft)
     }
 
@@ -167,6 +168,7 @@ class Discussion07Test {
             settle()
             compose.onNodeWithText("Ответы (2)").performSemanticsAction(SemanticsActions.OnClick)
             settle()
+            compose.onNodeWithText("Скрыть ответы").assertExists()
             compose.runOnIdle { chapter.intValue = 43 }
             settle()
             assertTrue(cancelled)
@@ -174,7 +176,12 @@ class Discussion07Test {
             compose.onNodeWithText("Сообщение 1").assertDoesNotExist()
             compose.runOnIdle { chapter.intValue = 42 }
             settle()
-            compose.onNodeWithText("Скрыть ответы").assertExists()
+            val visibleText = compose.onAllNodes(hasTextExactly("Скрыть ответы")).fetchSemanticsNodes()
+            if (visibleText.isEmpty()) {
+                val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text))
+                    .fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text] }
+                fail("After returning to chapter 42: $texts")
+            }
             compose.onNodeWithText("Ещё ответы").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             compose.onAllNodesWithText("Сообщение 2").assertCountEquals(1)

@@ -1,6 +1,5 @@
 package app.yume.android.ui
 
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import app.yume.android.data.*
 import kotlinx.coroutines.CancellationException
@@ -31,7 +30,11 @@ internal class CommentsModel(val target: Discussion, private val fetch: CommentL
     var draft by mutableStateOf("")
     var sendError by mutableStateOf<String?>(null)
     var sending by mutableStateOf(false)
-    val lists = CommentSort.entries.associateWith { LazyListState() }
+    private val positions = mutableMapOf<CommentSort, Pair<Int, Int>>()
+    fun position(order: CommentSort) = positions[order] ?: (0 to 0)
+    fun savePosition(order: CommentSort, index: Int, offset: Int) {
+        positions[order] = index to offset
+    }
     private val branches = mutableStateMapOf<Int, CommentCursor>()
     var main by mutableStateOf(CommentCursor())
         private set

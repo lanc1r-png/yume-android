@@ -68,7 +68,14 @@ internal fun CommentsSheet(
 @Composable
 private fun ColumnScope.DiscussionBody(model: CommentsModel, invalidate: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val list = model.lists.getValue(model.sort)
+    val order = model.sort
+    val list = remember(model, order) {
+        val (index, offset) = model.position(order)
+        androidx.compose.foundation.lazy.LazyListState(index, offset)
+    }
+    DisposableEffect(list) {
+        onDispose { model.savePosition(order, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }
+    }
     DisposableEffect(model) { onDispose { model.detach() } }
     LaunchedEffect(model) { model.open() }
     LaunchedEffect(model, list) {
@@ -114,7 +121,11 @@ private fun ColumnScope.DiscussionBody(model: CommentsModel, invalidate: () -> U
             item { CenterMessage("Комментариев пока нет") }
         }
         for (root in roots) thread(root, tree, model, scope, 0)
-        item(key = "more") { More(model.main, null) { scope.launch { model.more() } } }
+        if (!model.main.finished || model.main.error != null || model.main.loading) {
+            item(key = if (roots.isEmpty()) "initial" else "more") {
+                More(model.main, null) { scope.launch { model.more() } }
+            }
+        }
     }
 }
 
