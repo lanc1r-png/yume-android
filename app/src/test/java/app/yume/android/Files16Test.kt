@@ -165,9 +165,17 @@ class Files16Test {
             }
             override fun render(file: File,index: Int,limit: Int): Bitmap =
                 org.apache.pdfbox.Loader.loadPDF(file).use {
-                    val raster=org.apache.pdfbox.rendering.PDFRenderer(it).renderImage(index)
-                    val pixels=raster.getRGB(0,0,raster.width,raster.height,null,0,raster.width)
-                    Bitmap.createBitmap(pixels,raster.width,raster.height,Bitmap.Config.ARGB_8888)
+                    // AWT is present on the host JVM but absent from the Android compile SDK.
+                    val renderer=org.apache.pdfbox.rendering.PDFRenderer(it)
+                    val intType=Integer.TYPE
+                    val raster=renderer.javaClass.getMethod("renderImage",intType).invoke(renderer,index)
+                    val type=raster.javaClass
+                    val w=type.getMethod("getWidth").invoke(raster) as Int
+                    val h=type.getMethod("getHeight").invoke(raster) as Int
+                    val rgb=type.getMethod("getRGB",intType,intType,intType,intType,
+                        IntArray::class.java,intType,intType)
+                    val pixels=rgb.invoke(raster,0,0,w,h,null,0,w) as IntArray
+                    Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888)
                 }
         }
         val shelf=MyFiles(ctx,Sessions.current,testPdf)
