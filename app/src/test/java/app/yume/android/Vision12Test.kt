@@ -122,11 +122,12 @@ class Vision12Test {
 
     private fun waitForText(label: String) {
         try { compose.waitUntil(15000) {
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
             compose.mainClock.advanceTimeBy(100)
             compose.waitForIdle()
             compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
         } } catch (timeout: Throwable) {
-            throw AssertionError(label+" — "+compose.onAllNodes(hasText("",substring=true)).fetchSemanticsNodes().map { it.config },timeout)
+            throw AssertionError(label+" — "+compose.onAllNodes(hasText("",substring=true)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text] },timeout)
         }
     }
     private fun tap(label: String) {
@@ -179,12 +180,13 @@ class Vision12Test {
             compose.mainClock.autoAdvance=false
             host.get().setContent {
                 MaterialTheme {
+                    androidx.compose.material3.Text("Страница "+current.value.slot)
                     if (!closed.value) VisionDialog(current.value,false) { closed.value=true }
                     else androidx.compose.material3.Text("Обычная страница")
                 }
             }
             waitForText("Лупа")
-            tap("Панели")
+            compose.onNodeWithText("Панели").performClick()
             waitForText("1 из 4")
             compose.runOnIdle { current.value=current.value.copy(slot=4) }
             waitForText("Reader Vision · 5")
