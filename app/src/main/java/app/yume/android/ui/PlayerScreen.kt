@@ -112,6 +112,7 @@ private fun buildPlayer(ctx: android.content.Context, headers: Map<String, Strin
 
 @Composable
 fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
+    nativePlayer: (android.content.Context, Map<String, String>) -> Player = ::buildPlayer,
     load: suspend (Int) -> VariantsResult = Api::variants,
 ) {
     val episodes = route.episodes
@@ -171,7 +172,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
         var showComments by remember { mutableStateOf(false) }
         var voiceMenu by remember { mutableStateOf(false) }
         var qualityMenu by remember { mutableStateOf(false) }
-        var player by remember { mutableStateOf<ExoPlayer?>(null) }
+        var player by remember { mutableStateOf<Player?>(null) }
         var lastWebStream by remember { mutableStateOf<String?>(null) }
         var attempts by remember { mutableStateOf<List<Pair<String, Map<String, String>>>>(emptyList()) }
         var attemptIndex by remember { mutableIntStateOf(0) }
@@ -201,7 +202,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
         }
 
         var pickRef: (PlayableVariant) -> Unit = {}
-        var advanceRef: (ExoPlayer, String) -> Unit = { _, _ -> }
+        var advanceRef: (Player, String) -> Unit = { _, _ -> }
 
         fun hostOf(u: String): String = try { Uri.parse(u).host ?: u.take(30) } catch (e: Exception) { u.take(30) }
 
@@ -211,7 +212,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             cursor.preparing()
             finished = false
             playbackError = null
-            val p = buildPlayer(ctx, headers)
+            val p = nativePlayer(ctx, headers)
             player = p
             p.setPlaybackSpeed(speed)
             val tag = "${attemptIndex + 1}/${attempts.size.coerceAtLeast(1)} · ${hostOf(url)}"
