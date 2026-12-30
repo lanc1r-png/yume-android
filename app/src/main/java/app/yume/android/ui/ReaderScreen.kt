@@ -466,7 +466,7 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
     }
 
     if (showSettings) {
-        val state = rememberModalBottomSheetState()
+        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showSettings = false }, sheetState = state) {
             Column(
                 Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
