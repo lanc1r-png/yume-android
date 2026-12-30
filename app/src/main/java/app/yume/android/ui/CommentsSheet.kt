@@ -41,26 +41,29 @@ internal fun CommentsSheet(
     val target = Discussion(session, postId, postType, if (whole) null else page)
     val loader = LocalCommentLoader.current
     val model = remember(target) { cache.get(target, loader) }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        Column(Modifier.navigationBarsPadding().imePadding().fillMaxWidth()) {
-            Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            if (page != null) {
-                val index = available.indexOf(page)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(!whole, { whole = false }, label = { Text("Эта страница") })
-                    FilterChip(whole, { whole = true }, label = { Text("Вся глава") })
+    // A different chapter or episode must not reuse the previous dialog's subcomposition.
+    key(session, postType, postId) {
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+            Column(Modifier.navigationBarsPadding().imePadding().fillMaxWidth()) {
+                Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (page != null) {
+                    val index = available.indexOf(page)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(!whole, { whole = false }, label = { Text("Эта страница") })
+                        FilterChip(whole, { whole = true }, label = { Text("Вся глава") })
+                    }
+                    if (!whole) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly) {
+                        TextButton(enabled = index > 0, onClick = { selected = available[index - 1] }) { Text("Назад") }
+                        Text("Страница $page", style = MaterialTheme.typography.titleMedium)
+                        TextButton(enabled = index < available.lastIndex, onClick = { selected = available[index + 1] }) { Text("Далее") }
+                    }
                 }
-                if (!whole) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(enabled = index > 0, onClick = { selected = available[index - 1] }) { Text("Назад") }
-                    Text("Страница $page", style = MaterialTheme.typography.titleMedium)
-                    TextButton(enabled = index < available.lastIndex, onClick = { selected = available[index + 1] }) { Text("Далее") }
-                }
+                key(target) { DiscussionBody(model) { cache.invalidateOthers(target) } }
             }
-            key(target) { DiscussionBody(model) { cache.invalidateOthers(target) } }
         }
     }
 }

@@ -156,14 +156,15 @@ class Discussion07Test {
             host.get().setContent {
                 MaterialTheme {
                     CompositionLocalProvider(LocalCommentLoader provides loader) {
-                        CommentsSheet("Обсуждение", chapter.intValue, "chapter", true) {}
+                        CommentsSheet("Глава " + chapter.intValue, chapter.intValue, "chapter", true) {}
                     }
                 }
             }
             fun settle() {
-                compose.mainClock.advanceTimeBy(700)
-                compose.waitForIdle()
-                compose.mainClock.advanceTimeBy(700)
+                repeat(4) {
+                    compose.waitForIdle()
+                    compose.mainClock.advanceTimeBy(500)
+                }
             }
             settle()
             compose.onNodeWithText("Ответы (2)").performSemanticsAction(SemanticsActions.OnClick)
@@ -176,6 +177,8 @@ class Discussion07Test {
             compose.onNodeWithText("Сообщение 1").assertDoesNotExist()
             compose.runOnIdle { chapter.intValue = 42 }
             settle()
+            compose.onNodeWithText("Глава 42").assertExists()
+            compose.onNodeWithText("Сообщение 90").assertDoesNotExist()
             val visibleText = compose.onAllNodes(hasTextExactly("Скрыть ответы")).fetchSemanticsNodes()
             if (visibleText.isEmpty()) {
                 val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text))
