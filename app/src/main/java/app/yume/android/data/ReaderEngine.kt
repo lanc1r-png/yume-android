@@ -110,7 +110,7 @@ internal class ReaderVisit(
             flush()
             ReadStore.mark(key, chapter.id)
             ActivityStore.record("manga", chapter.id)
-            SiteSync.view(title.id, chapter.id)
+            if (pages.none { p -> p.urls.any { it.startsWith("file:") } }) SiteSync.view(title.id, chapter.id)
         }
     }
 
