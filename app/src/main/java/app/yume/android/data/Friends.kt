@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -112,7 +115,9 @@ object FriendParser {
 
     suspend fun detail(id: Int): Friend? = try {
         val root = J.parse(Api.raw("/user/$id")) as? JSONObject
-        friend(root?.optJSONObject("data") ?: root ?: JSONObject())
+        friend(root?.optJSONObject("data") ?: root ?: JSONObject())?.takeIf { it.id == id }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         null
     }
@@ -138,7 +143,9 @@ object FriendParser {
         } else if (root is JSONArray) {
             arr = root
         }
-        return arr?.objects()?.mapNotNull { friend(it) }
+        val rows = arr ?: return null
+        val parsed = rows.objects().mapNotNull { friend(it) }
+        return parsed.takeIf { it.size == rows.length() }
     }
 }
 
@@ -172,8 +179,13 @@ object FriendsModel {
     var loaded by mutableStateOf(false)
     var debug by mutableStateOf("")
     private var syncReplaced = false
+    private var revision = 0L
+    var failed by mutableStateOf(false)
+        private set
 
     fun init() {
+        revision++
+        failed = false
         friends.clear()
         loading = false
         loaded = false
@@ -188,7 +200,11 @@ object FriendsModel {
 
     private fun saveCache() = KV.putString(CACHE, JSONArray(friends.map { it.toJson() }).toString())
 
-    fun beginSync() { syncReplaced = false }
+    fun beginSync() {
+        revision++
+        loading = false
+        syncReplaced = false
+    }
 
     /** Друзья, пойманные из запросов сайта. Адрес запроса запоминаем, чтобы дальше брать список напрямую. */
     fun absorb(list: List<Friend>, endpoint: String) {
@@ -202,6 +218,7 @@ object FriendsModel {
         }
         KV.putString(ENDPOINT, endpoint)
         debug = ""
+        failed = false
         loaded = true
         saveCache()
     }
@@ -232,9 +249,22 @@ object FriendsModel {
         )
     }
 
-    suspend fun load(userId: Int) {
+    suspend fun load(userId: Int, fetch: (suspend (String, List<Pair<String, String>>) -> String)? = null) {
         val session = Sessions.current
-        if (loading) return
+        if (loading || session.owner != "user-$userId") return
+        val ticket = ++revision
+        suspend fun checkActive() {
+            currentCoroutineContext().ensureActive()
+            session.checkCurrent()
+            if (ticket != revision) throw CancellationException("Список обновлён")
+        }
+        suspend fun request(path: String, query: List<Pair<String, String>>): List<Friend>? {
+            checkActive()
+            val raw = fetch?.invoke(path, query) ?: Api.raw(path, query, operation = session)
+            checkActive()
+            return FriendParser.parseList(raw)
+        }
+        failed = false
         loading = true
         try {
             val u = "user_id" to userId.toString()
@@ -255,7 +285,7 @@ object FriendsModel {
             var used: Pair<String, List<Pair<String, String>>>? = null
             for ((path, q) in cands) {
                 try {
-                    val list = FriendParser.parseList(Api.raw(path, q))
+                    val list = request(path, q)
                     if (list != null) {
                         result = list
                         used = path to q
@@ -266,6 +296,7 @@ object FriendsModel {
                     log.add("$path: ${e.code}")
                 } catch (e: java.io.IOException) {
                     log.add("$path: сбой")
+                    break
                 }
             }
             if (result != null) {
@@ -275,10 +306,18 @@ object FriendsModel {
                     while (page <= 8) {
                         val qq = used.second.filter { it.first != "page" } + ("page" to page.toString())
                         val more = try {
-                            FriendParser.parseList(Api.raw(used.first, qq))
+                            request(used.first, qq)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             null
-                        } ?: break
+                        }
+                        if (more == null) {
+                            checkActive()
+                            failed = true
+                            if (friends.isEmpty()) friends.addAll(all.distinctBy { it.id })
+                            return
+                        }
                         val known = all.map { it.id }.toSet()
                         val fresh = more.filter { it.id !in known }
                         if (fresh.isEmpty()) break
@@ -286,26 +325,30 @@ object FriendsModel {
                         page++
                     }
                 }
-                session.checkCurrent()
+                checkActive()
                 friends.clear()
-                friends.addAll(all)
+                friends.addAll(all.distinctBy { it.id })
                 debug = ""
-                enrich(session)
-                session.checkCurrent()
+                saveCache()
+                enrich { checkActive() }
+                checkActive()
                 saveCache()
             } else {
+                checkActive()
+                failed = true
                 debug = log.joinToString("\n")
             }
         } finally {
-            if (session === Sessions.current) { loading = false; loaded = true }
+            if (session === Sessions.current && ticket == revision) { loading = false; loaded = true }
         }
     }
 
-    private suspend fun enrich(session: Session) {
+    private suspend fun enrich(checkActive: suspend () -> Unit) {
         val need = friends.filter { it.online == null }.take(40).map { it.id }
         for (id in need) {
+            checkActive()
             val d = FriendParser.detail(id) ?: continue
-            session.checkCurrent()
+            checkActive()
             val i = friends.indexOfFirst { it.id == id }
             if (i >= 0) friends[i] = friends[i].merge(d)
         }
