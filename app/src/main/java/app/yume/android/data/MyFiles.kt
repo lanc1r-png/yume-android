@@ -49,7 +49,7 @@ internal val pageOrder = Comparator<String> { a,b ->
 internal data class Picked(val name: String, val open: () -> InputStream)
 internal data class Selection(val files: List<Picked>, val errors: Int = 0, val folder: String? = null)
 internal data class ImportResult(val books: Int, val rejected: Int)
-internal data class LocalBook(val id: String, val name: String, val kind: String, val count: Int,
+internal data class ImportedBook(val id: String, val name: String, val kind: String, val count: Int,
                               val page: Int = 0, val notes: Map<Int,String> = emptyMap()) {
     init {
         require(UUID.fromString(id).toString() == id && count in 1..PAGE_LIMIT && page in 0 until count)
@@ -58,9 +58,9 @@ internal data class LocalBook(val id: String, val name: String, val kind: String
     fun json() = JSONObject().put("name",name).put("kind",kind).put("count",count)
         .put("page",page).put("notes",JSONObject(notes.mapKeys { it.key.toString() }))
     companion object {
-        fun read(id: String, o: JSONObject): LocalBook {
+        fun read(id: String, o: JSONObject): ImportedBook {
             val notes=o.getJSONObject("notes")
-            return LocalBook(id,o.getString("name"),o.getString("kind"),o.getInt("count"),o.getInt("page"),
+            return ImportedBook(id,o.getString("name"),o.getString("kind"),o.getInt("count"),o.getInt("page"),
                 notes.keys().asSequence().associate { it.toInt() to notes.getString(it) })
         }
     }
@@ -74,7 +74,7 @@ internal class MyFiles(ctx: Context, private val session: Session,
         session.checkCurrent()
         require(session.owner.isNotBlank() && session.owner!="pending")
     }
-    private fun write(dir: File, book: LocalBook) {
+    private fun write(dir: File, book: ImportedBook) {
         val file = AtomicFile(File(dir,"book.json"))
         val out = file.startWrite()
         try {
@@ -83,17 +83,17 @@ internal class MyFiles(ctx: Context, private val session: Session,
             file.finishWrite(out)
         } catch (e: Throwable) { file.failWrite(out); throw e }
     }
-    suspend fun list(): List<LocalBook> = gate.withLock {
+    suspend fun list(): List<ImportedBook> = gate.withLock {
         checkOwner()
         root.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
             .mapNotNull { dir ->
                 try {
                     val raw = AtomicFile(File(dir,"book.json")).readFully()
-                    LocalBook.read(dir.name,JSONObject(raw.decodeToString()))
+                    ImportedBook.read(dir.name,JSONObject(raw.decodeToString()))
                 } catch (_: Exception) { null }
             }.sortedWith { a,b -> pageOrder.compare(a.name,b.name) }.also { checkOwner() }
     }
-    suspend fun save(book: LocalBook) = gate.withLock {
+    suspend fun save(book: ImportedBook) = gate.withLock {
         checkOwner()
         val dir=File(root,book.id)
         require(dir.isDirectory)
@@ -151,7 +151,7 @@ internal class MyFiles(ctx: Context, private val session: Session,
         requireNotNull(BitmapFactory.decodeFile(file.path,opts)).recycle()
     }
 
-    fun render(book: LocalBook, index: Int, zoom: Boolean): Bitmap {
+    fun render(book: ImportedBook, index: Int, zoom: Boolean): Bitmap {
         checkOwner()
         require(index in 0 until book.count)
         val dir=File(root,book.id)
@@ -227,7 +227,7 @@ internal class MyFiles(ctx: Context, private val session: Session,
                 val count=create(stage)
                 if (count==0) return
                 active()
-                write(stage,LocalBook(id,name.take(240),kind,count))
+                write(stage,ImportedBook(id,name.take(240),kind,count))
                 active()
                 check(stage.renameTo(File(root,id)))
                 committed++

@@ -28,8 +28,8 @@ internal fun MyFilesScreen(close: () -> Unit) {
     val ctx=LocalContext.current.applicationContext
     val session=remember { Sessions.current }
     val shelf=remember(session) { MyFiles(ctx,session) }
-    var books by remember { mutableStateOf<List<LocalBook>>(emptyList()) }
-    var selected by remember { mutableStateOf<LocalBook?>(null) }
+    var books by remember { mutableStateOf<List<ImportedBook>>(emptyList()) }
+    var selected by remember { mutableStateOf<ImportedBook?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Boolean?>(null) }
     var message by remember { mutableStateOf("") }
@@ -105,7 +105,7 @@ internal fun MyFilesScreen(close: () -> Unit) {
 }
 
 @Composable
-private fun LocalPages(shelf: MyFiles, book: LocalBook, updated: (LocalBook)->Unit, close: ()->Unit) {
+private fun LocalPages(shelf: MyFiles, book: ImportedBook, updated: (ImportedBook)->Unit, close: ()->Unit) {
     var index by remember { mutableIntStateOf(book.page) }
     var zoom by remember(index) { mutableStateOf(false) }
     var image by remember(index) { mutableStateOf<Bitmap?>(null) }
@@ -115,7 +115,7 @@ private fun LocalPages(shelf: MyFiles, book: LocalBook, updated: (LocalBook)->Un
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
-    fun save(next: LocalBook) {
+    fun save(next: ImportedBook) {
         if (saving) return
         saving=true
         scope.launch {
