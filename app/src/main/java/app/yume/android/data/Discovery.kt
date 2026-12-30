@@ -176,8 +176,8 @@ internal object LibrarySearch {
         return sites.flatMap { site ->
             val titles = linkedMapOf<Int, Title>()
             fun include(t: Title) { if (ProfilePrivacy.state.allows(site,t.id)) titles.putIfAbsent(t.id, t) }
-            FavoritesStore.forSite(site).items.forEach(::include)
-            HistoryStore.forSite(site).items.forEach { include(it.title) }
+            if (ProfilePrivacy.state.show(Section.FAVORITES)) FavoritesStore.forSite(site).items.forEach(::include)
+            if (ProfilePrivacy.state.show(Section.HISTORY)) HistoryStore.forSite(site).items.forEach { include(it.title) }
             DownloadManager.visible.filter { it.key.site == site && it.phase == Phase.READY }.forEach { include(it.book.title) }
             val prefix = "search.annotation." + site.key + "."
             for ((k, v) in all) if (k.startsWith(prefix) && v is String) runCatching {

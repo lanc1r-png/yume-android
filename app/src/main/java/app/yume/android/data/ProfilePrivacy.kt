@@ -81,6 +81,7 @@ internal fun externalSnapshot(all: Map<String, *>): Map<String, Any?> {
             k == "search.history" || k.startsWith("catalog.recent.")) continue
         if (!policy.show(Section.MEDIA) && (k.startsWith("profile.header") || k.startsWith("profile.avatar"))) continue
         if (!policy.show(Section.LISTS) && k.startsWith("profile.folderStyles.")) continue
+        if (!policy.show(Section.FAVORITES) && k in setOf("fav.names.v1", "favmeta.v1")) continue
         when {
             k.startsWith("favorites.") || k.startsWith("history.") -> {
                 val history = k.startsWith("history.")

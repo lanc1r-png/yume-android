@@ -211,7 +211,7 @@ fun ProfileScreen() {
                 }
                 }
                 val ctx = androidx.compose.ui.platform.LocalContext.current
-                val total = if (privacy.restricted(site)) 0 else model.folders.sumOf { it.count ?: 0 }
+                val total = if (!lists || privacy.restricted(site)) 0 else model.folders.sumOf { it.count ?: 0 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (total > 0) {
                         Text("Библиотека: $total тайтлов", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -237,7 +237,7 @@ fun ProfileScreen() {
                 var styleFolder by remember { mutableStateOf<BookmarkFolder?>(null) }
                 styleFolder?.let { FolderStyleSheet(it, onClose = { styleFolder = null }) }
                 ProfileControls()
-                if (site != Site.HENTAI) ProfileShowcase()
+                if (site != Site.HENTAI) ProfileShowcase(total)
                 if (lists) {
                 Text("Мои списки · ${site.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

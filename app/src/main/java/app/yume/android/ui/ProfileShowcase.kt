@@ -83,7 +83,7 @@ private class Ach(val title: String, val value: Int, val steps: List<Int>, val u
 }
 
 @Composable
-fun ProfileShowcase() {
+fun ProfileShowcase(total: Int) {
     val site = Site.current
     val privacy = ProfilePrivacy.state
     if (site == Site.HENTAI) return
@@ -180,12 +180,14 @@ fun ProfileShowcase() {
     // Достижения
     val chapters = days.values.sumOf { if (book) it.manga + it.novels else it.episodes }
     val doneFolder = SiteFolders.get(site).firstOrNull { it.name.contains("прочитан", true) || it.name.contains("просмотр", true) }?.ids?.count { privacy.shared(site,it) } ?: 0
-    val achs = listOf(
+    val achs = listOfNotNull(
         Ach("Дней активности подряд", ActivityStore.streak(days), listOf(3, 7, 30, 100, 365), "дн."),
         Ach(if (book) "Глав за дни чтения" else "Запусков серий", chapters, listOf(10, 100, 500, 1000, 5000), if (book) "гл." else "эп."),
-        Ach(if (book) "Дочитано" else "Досмотрено", doneFolder, listOf(1, 10, 50, 100, 500), "тайтл."),
+        if (privacy.show(Section.LISTS)) Ach(if (book) "Дочитано" else "Досмотрено", doneFolder, listOf(1, 10, 50, 100, 500), "тайтл.") else null,
+        if (privacy.show(Section.LISTS) && !privacy.restricted(site))
+            Ach("В библиотеке", total, listOf(10, 50, 100, 500, 1000), "тайтл.") else null,
         Ach("Дней чтения", days.values.count { it.manga + it.novels > 0 }, listOf(1, 7, 30, 100, 365), "дн."),
-    ).filterIndexed { i, _ -> i != 2 || privacy.show(Section.LISTS) }
+    )
     Text("Достижения", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     for (pair in achs.chunked(2)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
