@@ -65,7 +65,42 @@ internal data class ImportedBook(val id: String, val name: String, val kind: Str
     }
 }
 
+internal interface LocalPdf {
+    fun pages(file: File, checkActive: ()->Unit): Int
+    fun render(file: File, index: Int, limit: Int): Bitmap
+}
+
+internal object AndroidPdf : LocalPdf {
+    private fun <T> pdf(file: File, block: (PdfRenderer)->T): T {
+        return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            PdfRenderer(fd).use(block)
+        }
+    }
+
+    override fun pages(file: File, checkActive: ()->Unit): Int = pdf(file) { doc ->
+        require(doc.pageCount in 1..PAGE_LIMIT)
+        repeat(doc.pageCount) { i ->
+            checkActive()
+            doc.openPage(i).use { require(it.width>0 && it.height>0) }
+        }
+        doc.pageCount
+    }
+
+    override fun render(file: File,index: Int,limit: Int): Bitmap = pdf(file) { doc ->
+        doc.openPage(index).use { page ->
+            val scale=min(limit.toDouble()/max(page.width,page.height),
+                sqrt(8_000_000.0/page.width/page.height))
+            val target=Bitmap.createBitmap(max(1,(page.width*scale).roundToInt()),
+                max(1,(page.height*scale).roundToInt()),Bitmap.Config.ARGB_8888)
+            target.eraseColor(Color.WHITE)
+            page.render(target,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            target
+        }
+    }
+}
+
 internal class MyFiles(ctx: Context, private val session: Session,
+                       private val pdfReader: LocalPdf = AndroidPdf,
                        private val available: (File)->Long = { it.usableSpace }) {
     private val owner = Base64.encodeToString(session.owner.toByteArray(),Base64.URL_SAFE or Base64.NO_WRAP)
     private val root = File(ctx.noBackupFilesDir,"MyFiles16/$owner")
@@ -102,7 +137,7 @@ internal class MyFiles(ctx: Context, private val session: Session,
         write(dir,book)
     }
 
-    private fun <T> pdf(file: File, block: (PdfRenderer)->T): T {
+    private fun validatePdf(file: File) {
         RandomAccessFile(file,"r").use { input ->
             require(input.readInt()==0x25504446 && input.read()==45)
             val tail=ByteArray(min(input.length(),1024L).toInt())
@@ -110,10 +145,8 @@ internal class MyFiles(ctx: Context, private val session: Session,
             input.readFully(tail)
             require("%%EOF" in tail.decodeToString())
         }
-        return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            PdfRenderer(fd).use(block)
-        }
     }
+
     // Check the end record before ZipFile allocates the central directory.
     // Multi-disk, ZIP64 and unusually large metadata are outside the mobile import limits.
     private fun checkDirectory(src: File) {
@@ -158,16 +191,8 @@ internal class MyFiles(ctx: Context, private val session: Session,
         require(index in 0 until book.count)
         val dir=File(root,book.id)
         val limit=if (zoom) 4096 else 2560
-        val bitmap = if (book.kind=="PDF") pdf(File(dir,"source")) { doc ->
-            doc.openPage(index).use { page ->
-                val scale=min(limit.toDouble()/max(page.width,page.height),
-                    sqrt(8_000_000.0/page.width/page.height))
-                val target=Bitmap.createBitmap(max(1,(page.width*scale).roundToInt()),
-                    max(1,(page.height*scale).roundToInt()),Bitmap.Config.ARGB_8888)
-                target.eraseColor(Color.WHITE)
-                page.render(target,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                target
-            }
+        val bitmap = if (book.kind=="PDF") {
+            pdfReader.render(File(dir,"source"),index,limit)
         } else {
             val file=File(dir,"page-$index")
             val size=BitmapFactory.Options().apply { inJustDecodeBounds=true }
@@ -276,13 +301,9 @@ internal class MyFiles(ctx: Context, private val session: Session,
                 "zip","cbz","pdf" -> attempt(picked.name,ext.uppercase()) { dir ->
                     val src=File(dir,"source")
                     copy(picked.open(),src,BOOK_LIMIT)
-                    if (ext=="pdf") pdf(src) { doc ->
-                        require(doc.pageCount in 1..PAGE_LIMIT)
-                        repeat(doc.pageCount) { i ->
-                            active()
-                            doc.openPage(i).use { require(it.width>0 && it.height>0) }
-                        }
-                        doc.pageCount
+                    if (ext=="pdf") {
+                        validatePdf(src)
+                        pdfReader.pages(src,::active)
                     } else unzip(src,dir)
                 }
                 else -> rejected++

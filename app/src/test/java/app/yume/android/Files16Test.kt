@@ -157,6 +157,20 @@ class Files16Test {
         put("xref\n0 7\n0000000000 65535 f \n")
         offsets.forEach { put(it.toString().padStart(10,'0')+" 00000 n \n") }
         put("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+        // Robolectric does not provide the device PDF renderer. Parse real PDF bytes on the JVM.
+        val testPdf=object : LocalPdf {
+            override fun pages(file: File,checkActive: ()->Unit): Int {
+                checkActive()
+                return org.apache.pdfbox.Loader.loadPDF(file).use { it.numberOfPages }
+            }
+            override fun render(file: File,index: Int,limit: Int): Bitmap =
+                org.apache.pdfbox.Loader.loadPDF(file).use {
+                    val raster=org.apache.pdfbox.rendering.PDFRenderer(it).renderImage(index)
+                    val pixels=raster.getRGB(0,0,raster.width,raster.height,null,0,raster.width)
+                    Bitmap.createBitmap(pixels,raster.width,raster.height,Bitmap.Config.ARGB_8888)
+                }
+        }
+        val shelf=MyFiles(ctx,Sessions.current,testPdf)
         assertEquals(ImportResult(1,0),shelf.ingest(Selection(listOf(pick("comic.pdf",bytes.toByteArray())))))
         val b=shelf.list().single()
         assertEquals(2,b.count)
