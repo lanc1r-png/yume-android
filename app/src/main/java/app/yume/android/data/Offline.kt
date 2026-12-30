@@ -1,21 +1,8 @@
 package app.yume.android.data
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.Uri
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import app.yume.android.Prefs
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -196,7 +183,7 @@ data class OfflineEntry(
     val bytes: Long get() = files.values.sum()
 }
 
-/** Скачанные главы лежат в filesDir/Offline/<id тайтла>/: <id главы>.json и картинки. Не попадают в бэкап. */
+/** Скачанные главы лежат в filesDir/Offline/<владелец>/<id тайтла>/: <id главы>.json и картинки. Не попадают в бэкап. */
 object OfflineStore {
     private var root: File? = null
     val entries = mutableStateMapOf<Int, OfflineEntry>()
@@ -258,10 +245,10 @@ object OfflineStore {
     fun chapterFile(novel: Int, chapter: Int) = File(folder(novel), "$chapter.json")
     fun coverFile(novel: Int) = File(folder(novel), "cover.img")
 
-    fun imageFile(novel: Int, chapter: Int, url: String): File {
+    private fun imageFile(dir: File, chapter: Int, url: String): File {
         var h = 5381L
         for (b in url.toByteArray()) h = h * 33 + b
-        return File(folder(novel), "${chapter}_${java.lang.Long.toString(h and 0x7fffffffffffL, 36)}.img")
+        return File(dir, "${chapter}_${java.lang.Long.toString(h and 0x7fffffffffffL, 36)}.img")
     }
 
     fun isDownloaded(novel: Int, chapter: Int): Boolean = entries[novel]?.files?.containsKey(chapter) == true
@@ -294,15 +281,16 @@ object OfflineStore {
     fun removeAll() = DownloadManager.clearVisible()
 
     /** Глава с телефона: картинки подменяются локальными файлами. */
-    fun blocks(novel: Int, chapter: Int): List<Block>? {
-        if (!isDownloaded(novel, chapter)) return null
-        val f = chapterFile(novel, chapter)
+    internal fun blocks(key: DownloadKey): List<Block>? {
+        require(key.site.isRanobe)
+        val dir = File(KV.context.filesDir, "Offline/" + key.owner + "/" + key.title)
+        val f = File(dir, key.chapter.toString() + ".json")
         if (!f.exists()) return null
         val parsed = ReaderParser.parseRaw(f.readText(), strict = true)
         if (parsed.isEmpty()) return null
         return parsed.map { b ->
             if (b is Block.Image) {
-                val img = imageFile(novel, chapter, b.url)
+                val img = imageFile(dir, key.chapter, b.url)
                 if (img.exists() && OfflineFiles.decodes(img)) Block.Image(Uri.fromFile(img).toString()) else return null
             } else {
                 b

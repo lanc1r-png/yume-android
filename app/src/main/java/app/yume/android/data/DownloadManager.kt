@@ -40,7 +40,6 @@ internal object DownloadManager {
     private val open = mutableStateMapOf<DownloadKey, Int>()
     private val gate = Mutex()
     private var running: Pair<DownloadKey, Job>? = null
-    private var attached: Session? = null
     private fun publicTo(site: Site, from: Site) = (site == Site.HENTAI) == (from == Site.HENTAI)
     val visible get() = tasks.values.filter { publicTo(it.key.site, Sessions.current.site) }.sortedBy { it.added }
     private fun bookKey(site: Site, id: Int) = PREFIX + "book." + site.key + "." + id
@@ -58,7 +57,6 @@ internal object DownloadManager {
     }
 
     fun reset() {
-        attached = null
         running?.second?.cancel()
         running = null
         tasks.clear()
@@ -69,7 +67,6 @@ internal object DownloadManager {
         reset()
         val s = Sessions.current
         if (s.owner == "pending") return
-        attached = s
         val data = KV.all()
         val books = mutableMapOf<String, LocalBook>()
         for ((k,v) in data) {
@@ -107,6 +104,16 @@ internal object DownloadManager {
             }
         }
         val checks = tasks.values.filter { it.phase == Phase.CHECKING }
+        val interrupted = tasks.values.filter { !it.legacy && it.phase != Phase.CHECKING }
+        if (interrupted.isNotEmpty()) s.background.launch {
+            for (d in interrupted) {
+                val size = OfflineFiles(ctx, d.key).bytes()
+                if (size != d.bytes) withContext(Dispatchers.Main) {
+                    s.checkCurrent()
+                    if (tasks[d.key] === d && running?.first != d.key) put(d.copy(bytes = size))
+                }
+            }
+        }
         if (checks.isNotEmpty()) s.background.launch {
             for (d in checks) verify(s, d)
         }
@@ -117,7 +124,7 @@ internal object DownloadManager {
         session.checkCurrent()
         val content = try {
             withContext(Dispatchers.IO) {
-                if (d.legacy) OfflineStore.blocks(d.key.title, d.key.chapter)?.let { SavedContent(blocks = it) }
+                if (d.legacy) OfflineStore.blocks(d.key)?.let { SavedContent(blocks = it) }
                 else OfflineFiles(KV.context, d.key).read()
             }
         } catch (e: CancellationException) { throw e }
@@ -142,10 +149,9 @@ internal object DownloadManager {
     }
 
     suspend fun local(s: Session, title: Int, ch: Int, required: Boolean): SavedContent? {
-        val candidate = withContext(Dispatchers.Main) {
-            s.checkCurrent()
-            find(title, ch)?.takeIf { it.phase == Phase.READY || it.phase == Phase.CHECKING }
-        }
+        // Both readers look up the chapter from their main-thread LaunchedEffect.
+        s.checkCurrent()
+        val candidate = find(title, ch)?.takeIf { it.phase == Phase.READY || it.phase == Phase.CHECKING }
         val content = candidate?.let { verify(s, it) }
         s.checkCurrent()
         if (content == null && (required || candidate != null)) error("Глава неполная. Откройте «Скачанные» и выберите «Ремонт».")
@@ -156,7 +162,7 @@ internal object DownloadManager {
         val n = (open[key] ?: 0) + if (enter) 1 else -1
         if (n > 0) open[key] = n else open.remove(key)
     }
-    fun canRemove(d: Download) = d.removable(open.keys) && open.keys.none {
+    fun canRemove(d: Download) = running?.first != d.key && d.removable(open.keys) && open.keys.none {
         it.owner == d.key.owner && it.site == d.key.site && it.title == d.key.title
     }
     fun pin(d: Download) {
@@ -247,6 +253,8 @@ internal object DownloadManager {
             for (old in visible) {
                 if (tasks.values.sumOf { it.bytes } <= limit - estimate) break
                 if (old.phase == Phase.READY && !old.legacy && canRemove(old) &&
+                    !(old.key.site.isRanobe && OfflineStore.isDownloaded(old.key.title, old.key.chapter)) &&
+                    tasks.values.none { it.key.site == old.key.site && it.key.title == old.key.title && it.pinned } &&
                     ReadStore.isRead(old.book.title.readKeyFor(old.key.site), old.chapter.id)) remove(old)
             }
         }

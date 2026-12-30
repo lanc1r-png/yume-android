@@ -191,7 +191,9 @@ internal class OfflineFiles(ctx: Context, val key: DownloadKey) {
         if (key.site.isRanobe) {
             val content = requireNotNull(raw)
             val blocks = novel(content)
-            if (content.toByteArray().size > limit - bytes()) throw SpaceLimit()
+            val size = content.toByteArray().size
+            if (size + 64L > limit - bytes() + text.length() + stamp(text).length() ||
+                folder.usableSpace < 16777216L + size) throw SpaceLimit()
             seal(text, content)
             for (b in blocks.filterIsInstance<Block.Image>()) assets[imageKey(b.url)] = listOf(b.url)
         } else {
@@ -223,7 +225,7 @@ internal class OfflineFiles(ctx: Context, val key: DownloadKey) {
         }
         if (incomplete) throw PartialDownload()
         val json = inventory.toString()
-        if (json.toByteArray().size + 64 > limit - bytes()) throw SpaceLimit()
+        if (json.toByteArray().size + 64L > limit - bytes() + index.length() + stamp(index).length()) throw SpaceLimit()
         check()
         seal(index, json)
         return read()

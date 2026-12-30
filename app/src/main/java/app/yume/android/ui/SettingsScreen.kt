@@ -315,12 +315,14 @@ fun SettingsScreen() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        if (site.isBook) {
             SectionTitle("Загрузки")
             Text(
                 "Скачано глав: ${OfflineStore.totalChapters()} · ${OfflineStore.sizeText()}",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            OutlinedButton(onClick = { Nav.push(Route.Offline()) }) { Text("Открыть «Скачанное»") }
+            OutlinedButton(onClick = { Nav.push(Route.Offline()) }) { Text("Открыть «Скачанные»") }
             Text("Лимит места", style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (g in listOf(0, 1, 2, 3, 5, 10, 20, 50)) {
@@ -341,7 +343,7 @@ fun SettingsScreen() {
             SwitchRow("Скачивать только по Wi‑Fi", Prefs.offWifi) { Prefs.updateOffWifi(it); app.yume.android.data.DownloadManager.settingsChanged() }
             SwitchRow("Докачивать 3 следующие главы при чтении", Prefs.offPrefetch) { Prefs.updateOffPrefetch(it); app.yume.android.data.DownloadManager.settingsChanged() }
             if (OfflineStore.totalChapters() > 0) {
-                OutlinedButton(onClick = { confirm = "offline" }) { Text("Удалить все загрузки") }
+                OutlinedButton(onClick = { confirm = "offline" }) { Text("Очистить доступные загрузки") }
             }
         }
         if (site.isAnime) {
