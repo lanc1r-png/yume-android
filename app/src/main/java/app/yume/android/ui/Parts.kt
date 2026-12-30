@@ -96,7 +96,7 @@ internal fun ResumeAction(hit: SearchHit, compact: Boolean = false, onResume: ((
 }
 
 @Composable
-internal fun PartPicker(title: Title, chapters: List<Chapter>, episodes: List<EpisodeShort>, close: () -> Unit) {
+internal fun PartPicker(title: Title, chapters: List<Chapter>, episodes: List<EpisodeShort>, onSelected: ((Int) -> Unit)? = null, close: () -> Unit) {
     val site = Site.current
     val anime = site.isAnime
     var query by remember { mutableStateOf("") }
@@ -125,7 +125,8 @@ internal fun PartPicker(title: Title, chapters: List<Chapter>, episodes: List<Ep
                 items(options) { (id, label) ->
                     Surface(onClick = {
                         close()
-                        Parts.route(site, title, chapters, episodes, id)?.let(Nav::push)
+                        if (onSelected != null) onSelected(id)
+                        else Parts.route(site, title, chapters, episodes, id)?.let(Nav::push)
                     }, modifier = Modifier.fillMaxWidth()) {
                         Text(label, Modifier.padding(vertical = 14.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
