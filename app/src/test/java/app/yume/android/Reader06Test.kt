@@ -90,6 +90,61 @@ class Reader06Test {
         assertEquals(2, ReaderEngine.load(Sessions.current,12,9)!!.slot)
     }
 
+    @Test fun reopenAfterStopRetainsCoverageAndDoesNotHideNewPages() {
+        init()
+        val s = Sessions.current
+        val first = ReaderVisit(s, book, ch, pages, null)
+        first.ready[0] = "ok"
+        first.display(0, .48f, false)
+        first.ready[1] = "ok"
+        first.display(1, .72f, false)
+        first.flush()
+        Sessions.switch("user-1", null)
+        val current = Sessions.current
+        val anchor = ReaderEngine.load(current, book.id, ch.id)!!
+        val expanded = listOf(MangaPage(0, listOf("new"), 100f, 120f, "new")) +
+            pages.map { it.copy(id = it.id + 1) }
+        val resumed = ReaderVisit(current, book, ch, expanded, anchor)
+        assertEquals(2, resumed.start)
+        assertEquals(7200, anchor.pixels(10000))
+        assertEquals(setOf(1,2), resumed.viewed.keys.toSet())
+        resumed.ready[3] = "ok"
+        resumed.display(3, 0f, true)
+        assertFalse(ReadStore.isRead(book.readKey, ch.id))
+        assertFalse(resumed.complete)
+    }
+
+    @Test fun displayedDrawableThroughReader() {
+        init()
+        val route = Parts.route(Site.MANGA, book, listOf(ch), emptyList(), ch.id) as Route.Reader
+        val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            compose.mainClock.autoAdvance = false
+            host.get().setContent {
+                MaterialTheme {
+                    ReaderScreen(route, {}) { _, _, _ ->
+                        listOf(MangaPage(0, listOf("android.resource://android/" + android.R.drawable.ic_menu_gallery),
+                            100f, 150f, "real"))
+                    }
+                }
+            }
+            compose.waitUntil(12000) {
+                compose.mainClock.advanceTimeBy(100)
+                ReadStore.isRead(book.readKey, ch.id)
+            }
+            compose.onNodeWithContentDescription("Страница 1").assertExists()
+            compose.onNodeWithContentDescription("Режим чтения").performClick()
+            compose.mainClock.advanceTimeBy(700)
+            compose.onNodeWithText("Добавить закладку").performClick()
+            compose.mainClock.advanceTimeBy(500)
+            compose.runOnIdle {
+                assertEquals("real", BookmarkStore.forTitle(book.readKey).single().pageId)
+                assertEquals("real", ReaderEngine.load(Sessions.current, book.id, ch.id)!!.stable)
+                assertEquals(ch.id, HistoryStore.items.first().chapterId)
+            }
+        } finally { host.pause().stop().destroy() }
+    }
+
     @Test fun turnContinuityAt60And120Hz() {
         for (hz in listOf(60,120)) {
             val frames = hz / 2

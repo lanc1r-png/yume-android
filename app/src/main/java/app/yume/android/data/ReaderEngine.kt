@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
+import org.json.JSONArray
 import kotlin.math.roundToInt
 
 /** Zero based source slot, never an index into a filtered list of successful downloads. */
@@ -65,13 +66,30 @@ internal class ReaderVisit(
     private var opened = false
     private var finished = false
     private var dirty = false
+    private val identities = pages.map { page ->
+        page.stable?.let { "id:$it" } ?: "slot:" + page.id
+    }
+    init {
+        val raw = KV.getString(ReaderEngine.key(session.site, title.id, chapter.id), null)
+        if (raw != null) runCatching {
+            val seen = JSONObject(raw).optJSONArray("seen") ?: return@runCatching
+            val saved = (0 until seen.length()).map { seen.getString(it) }.toSet()
+            val counts = identities.groupingBy { it }.eachCount()
+            for ((i, id) in identities.withIndex()) {
+                if (id in saved && counts[id] == 1 && pages[i].urls.isNotEmpty()) viewed[i] = true
+            }
+        }
+    }
     val start = initial?.locate(pages) ?: 0
     val missing = initial != null && initial.locate(pages) == null
     val complete get() = pages.isNotEmpty() && viewed.size == pages.size && failed.isEmpty()
 
     fun display(index: Int, fraction: Float, atEnd: Boolean, visible: List<Int> = listOf(index)) {
         if (session !== Sessions.current || missing || index !in pages.indices || index !in visible) return
-        for (i in visible) if (i in pages.indices && ready.containsKey(i)) viewed[i] = true
+        for (i in visible) if (i in pages.indices && ready.containsKey(i) && i !in failed && i !in viewed) {
+            viewed[i] = true
+            if (opened) dirty = true
+        }
         if (!ready.containsKey(index) || failed.containsKey(index)) return
         val page = pages[index]
         val next = PageAnchor(page.id, page.stable, fraction.coerceIn(0f, 1f))
@@ -97,7 +115,8 @@ internal class ReaderVisit(
     fun flush() {
         if (!dirty || session !== Sessions.current) return
         val anchor = position ?: return
-        KV.putString(ReaderEngine.key(session.site, title.id, chapter.id), anchor.json().toString())
+        val seen = JSONArray(viewed.keys.map { identities[it] })
+        KV.putString(ReaderEngine.key(session.site, title.id, chapter.id), anchor.json().put("seen", seen).toString())
         dirty = false
     }
 }

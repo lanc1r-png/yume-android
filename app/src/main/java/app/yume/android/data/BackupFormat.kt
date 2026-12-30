@@ -75,7 +75,13 @@ internal object BackupFormat {
         }
         val o = root as JSONObject
         when {
-            reader.matches(k) -> PageAnchor.parse(o)
+            reader.matches(k) -> {
+                PageAnchor.parse(o)
+                if (o.has("seen")) {
+                    val seen = o.getJSONArray("seen")
+                    for (i in 0 until seen.length()) require(seen.get(i) is String)
+                }
+            }
             k in shelves -> Shelves.decode(o)
             annotation.matches(k) -> {
                 val title = requireNotNull(Title.fromJson(o.getJSONObject("title")))

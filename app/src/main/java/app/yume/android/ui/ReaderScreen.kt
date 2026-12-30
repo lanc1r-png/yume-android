@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.gestures.calculateCentroid
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlin.math.roundToInt
 import app.yume.android.data.KV
 import app.yume.android.data.MangaPage
@@ -143,7 +144,10 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
     val chapters = route.chapters
 
     var index by remember { mutableIntStateOf(route.start.coerceIn(0, maxOf(chapters.size - 1, 0))) }
-    var visit by remember(index) { mutableStateOf<ReaderVisit?>(null) }
+    var incoming by remember { mutableStateOf<ReaderVisit?>(null) }
+    var visit by remember(index) {
+        mutableStateOf(incoming?.takeIf { it.chapter == chapters.getOrNull(index) })
+    }
     val pages = visit?.pages.orEmpty()
     var jump by remember { mutableStateOf<Bookmark?>(null) }
     var restart by remember(index) { mutableStateOf(false) }
@@ -209,6 +213,14 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
     }
 
     LaunchedEffect(index, reloadTick) {
+        if (visit != null && visit === incoming && jump == null) {
+            incoming = null
+            shown = visit!!.start
+            loading = false
+            error = null
+            return@LaunchedEffect
+        }
+        incoming = null
         loading = true
         error = null
         visit?.flush()
@@ -217,6 +229,7 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
             val ch = requireNotNull(chapters.getOrNull(index)) { "Глава не найдена" }
             val slug = requireNotNull(title.slugUrl) { "Нет адреса тайтла" }
             val result = loadPages(slug, ch, session)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             session.checkCurrent()
             if (result.isEmpty()) kotlin.error("У главы нет страниц или она недоступна.")
             val bookmark = jump?.takeIf { it.chapterID == ch.id }
@@ -238,6 +251,27 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
             autoOn = false
         }
         loading = false
+    }
+
+    // Prepare only the next chapter. No history or site view until pixels become current.
+    val nearEnd = pages.isNotEmpty() && shown >= pages.size - 3
+    LaunchedEffect(active, nearEnd, layout.continuous, autoOn, effAutoNext) {
+        if (!nearEnd || active == null || !(layout.continuous || (autoOn && effAutoNext))) return@LaunchedEffect
+        val next = chapters.getOrNull(index + 1) ?: return@LaunchedEffect
+        if (incoming?.chapter == next) return@LaunchedEffect
+        val slug = title.slugUrl ?: return@LaunchedEffect
+        try {
+            val result = kotlinx.coroutines.withContext(session) { loadPages(slug, next, session) }
+            session.checkCurrent()
+            if (result.isEmpty()) return@LaunchedEffect
+            val anchor = ReaderEngine.load(session, title.id, next.id)
+            val prepared = ReaderVisit(session, title, next, result, anchor)
+            if (!prepared.missing) {
+                incoming = prepared
+                prefetch(ctx, result.drop(prepared.start).take(2).mapNotNull { it.urls.firstOrNull() })
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* A foreground attempt still has the full error and retry UI. */ }
     }
 
     // фоновая предзагрузка: несколько страниц вперёд от текущей
@@ -332,7 +366,9 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
                         val fraction = remember { active.position?.fraction ?: 0f }
                         if (vertical) {
                             ScrollReader(active, start, fraction, layout, endCard, { shown = it },
-                                toggleChrome, runAuto, effSpeed, advance)
+                                toggleChrome, runAuto, effSpeed, advance,
+                                incoming?.takeIf { layout.continuous && active.complete &&
+                                    it.start == 0 && (it.initial?.fraction ?: 0f) == 0f && it.pages.first().urls.isNotEmpty() })
                         } else {
                             PagedReader(active, start, fraction, layout, effAnim, endCard,
                                 { shown = it }, toggleChrome, runAuto, advance)
@@ -543,6 +579,9 @@ private fun MangaPageImage(
         }
         return
     }
+    DisposableEffect(visit, page) {
+        onDispose { visit.ready.remove(page.id) }
+    }
     var idx by remember(page.id) { mutableIntStateOf(0) }
     var attempt by remember(page.id) { mutableIntStateOf(0) }
     val ctx = LocalPlatformContext.current
@@ -554,7 +593,8 @@ private fun MangaPageImage(
         b.build()
     }
     val loadingBox = Modifier.let {
-        if (flow && page.ratio > 0f) it.fillMaxWidth().aspectRatio(1f / page.ratio) else it.fillMaxSize()
+        if (!flow) it.fillMaxSize() else if (page.ratio > 0f) it.fillMaxWidth().aspectRatio(1f / page.ratio)
+        else it.fillMaxWidth().height(320.dp)
     }
     key(idx, attempt) {
     SubcomposeAsyncImage(
@@ -667,7 +707,7 @@ private fun ZoomSurface(onZoom: (Boolean) -> Unit, tap: (Float) -> Unit, content
 private fun ScrollReader(
     visit: ReaderVisit, start: Int, fraction: Float, layout: LayoutPrefs,
     endCard: @Composable () -> Unit, onPage: (Int) -> Unit, onTap: () -> Unit,
-    auto: Boolean, speed: Float, advance: () -> Unit,
+    auto: Boolean, speed: Float, advance: () -> Unit, incoming: ReaderVisit?,
 ) {
     val pages = visit.pages
     val state = remember { androidx.compose.foundation.lazy.LazyListState(start) }
@@ -682,7 +722,7 @@ private fun ScrollReader(
             if (!restored) {
                 val item = visible.firstOrNull { it.index == start }
                 if (item == null || start !in ready) {
-                    if (item != null) return@collect
+                    if (item != null || ready.isEmpty()) return@collect
                 } else {
                     androidx.compose.runtime.withFrameNanos { }
                     val height = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == start }?.size ?: return@collect
@@ -693,6 +733,7 @@ private fun ScrollReader(
                 restored = true
             }
             onPage(top.index)
+            if (top.index !in ready) return@collect
             val last = visible.last()
             val end = last.index == pages.lastIndex && last.offset + last.size <= info.viewportEndOffset
             visit.display(top.index, PageAnchor.at(pages[top.index], -top.offset, top.size).fraction,
@@ -719,8 +760,15 @@ private fun ScrollReader(
             last = now
         }
     }
-    LaunchedEffect(layout.continuous, auto, zoomed) {
-        if (layout.continuous && !auto && !zoomed) {
+    LaunchedEffect(incoming, zoomed) {
+        if (incoming != null && !zoomed) {
+            snapshotFlow { state.firstVisibleItemIndex >= pages.size && 0 in incoming.ready }.collect {
+                if (it) next()
+            }
+        }
+    }
+    LaunchedEffect(layout.continuous, auto, zoomed, incoming) {
+        if (layout.continuous && !auto && !zoomed && incoming == null) {
             snapshotFlow { !state.canScrollForward && visit.complete && state.layoutInfo.totalItemsCount > 0 }
                 .collect { if (it) { delay(180); if (!state.canScrollForward) next() } }
         }
@@ -730,6 +778,10 @@ private fun ScrollReader(
             verticalArrangement = Arrangement.spacedBy(layout.gap.dp)) {
             items(pages, key = { it.id }) { page ->
                 MangaPageImage(visit, page, Modifier.fillMaxWidth().trimSides(layout.trim), ContentScale.FillWidth, true)
+            }
+            if (incoming != null) item(key = "next") {
+                MangaPageImage(incoming, incoming.pages.first(), Modifier.fillMaxWidth().trimSides(layout.trim),
+                    ContentScale.FillWidth, true)
             }
             item { Box(Modifier.fillParentMaxHeight().fillMaxWidth()) { endCard() } }
         }
