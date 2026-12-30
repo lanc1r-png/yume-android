@@ -179,7 +179,7 @@ data class WatchProgress(val position: Double, val duration: Double, val updated
     val finished: Boolean get() = duration > 0 && position / duration > 0.92
 }
 
-data class MangaPage(val id: Int, val urls: List<String>, val width: Float, val height: Float) {
+data class MangaPage(val id: Int, val urls: List<String>, val width: Float, val height: Float, val stable: String? = null) {
     val ratio: Float get() = if (width > 0f && height > 0f) height / width else 0f
 }
 

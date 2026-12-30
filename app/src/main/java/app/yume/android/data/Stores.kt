@@ -351,6 +351,14 @@ object ReadStore {
 
     fun lastChapter(titleKey: Int): Int? = last[titleKey.toString()]
 
+    fun resume(titleKey: Int, chapterId: Int) {
+        if (lastChapter(titleKey) == chapterId) return
+        last[titleKey.toString()] = chapterId
+        val o = JSONObject()
+        for ((key, value) in last) o.put(key, value)
+        KV.putString(LAST_KEY, o.toString())
+    }
+
     fun mark(titleKey: Int, chapterId: Int) {
         val k = titleKey.toString()
         val list = read[k] ?: emptyList()
@@ -365,6 +373,9 @@ object ReadStore {
         last.clear()
         KV.remove(READ_KEY)
         KV.remove(LAST_KEY)
+        val editor = KV.sp.edit()
+        KV.all().keys.filter { it.startsWith("reader.v1.") }.forEach { editor.remove(it) }
+        editor.apply()
     }
 
     private fun save() {
