@@ -1,5 +1,8 @@
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,7 +39,7 @@ private fun selectDownload(d: Download, read: Boolean) {
 
 @Composable
 fun OfflineLibraryScreen(onClose: () -> Unit) {
-    val list = DownloadManager.visible
+    val list = DownloadManager.visible.filter { ProfilePrivacy.state.allows(it.key.site,it.key.title) }
     var trip by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<List<Download>>(emptyList()) }
     val shown = if (trip) list.filter { it.pinned } else list

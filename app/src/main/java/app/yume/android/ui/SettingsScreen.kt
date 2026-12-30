@@ -406,6 +406,7 @@ fun SettingsScreen() {
                 }
             }) { Text("Отправить копию") }
         }
+        Text("Внешние копии учитывают приватность. Поисковые запросы остаются на устройстве. Если скрыто аниме, прогресс серий хранится только в локальной копии.", style = MaterialTheme.typography.bodySmall)
         val sentDays = if (Prefs.backupSent == 0L) null else ((System.currentTimeMillis() - Prefs.backupSent) / 86_400_000L).toInt()
         if (sentDays == null || sentDays >= 7) {
             Text(
@@ -429,8 +430,8 @@ fun SettingsScreen() {
         }
 
         SectionTitle("Профиль")
+        ProfileControls()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { Nav.push(Route.Stats()) }) { Text("Моя активность") }
             OutlinedButton(onClick = { Nav.push(Route.Friends()) }) { Text("Друзья") }
         }
         Text("Шапка и аватарка меняются во вкладке «Профиль» → «Оформление».", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

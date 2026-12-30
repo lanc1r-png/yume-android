@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -189,6 +192,12 @@ fun HomeScreen() {
     LaunchedEffect(site) { HomeModel.load() }
     var query by remember { mutableStateOf("") }
 
+    val policy = ProfilePrivacy.state
+    val history = HistoryStore.items.filter { policy.show(Section.HISTORY) && policy.allows(site,it.title.id) }
+    val fresh = HomeModel.fresh.filter { policy.allows(site,it.id) }
+    val popular = HomeModel.popular.filter { policy.allows(site,it.id) }
+    val newest = HomeModel.newest.filter { policy.allows(site,it.id) }
+    val top = HomeModel.top.filter { policy.allows(site,it.id) }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
@@ -228,13 +237,13 @@ fun HomeScreen() {
             }
         }
         val err = HomeModel.error
-        if (err != null && HomeModel.fresh.isEmpty()) {
+        if (err != null && fresh.isEmpty()) {
             item {
                 CenterMessage(err, retryText = "Повторить", onRetry = { scope.launch { HomeModel.load(force = true) } })
             }
         }
 
-        if (HomeModel.loading && HomeModel.fresh.isEmpty()) {
+        if (HomeModel.loading && fresh.isEmpty()) {
             item {
                 Column(Modifier.fillMaxWidth().padding(top = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
@@ -242,12 +251,12 @@ fun HomeScreen() {
             }
         }
 
-        if (HistoryStore.items.isNotEmpty()) {
+        if (history.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(if (site.isAnime) "Продолжить смотреть" else "Продолжить читать", actionText = "Очистить", onAction = { HistoryStore.clear() })
-                    ContinueHero(HistoryStore.items.first())
-                    val rest = HistoryStore.items.drop(1)
+                    SectionHeader(if (site.isAnime) "Продолжить смотреть" else "Продолжить читать", actionText = "Очистить", onAction = { HistoryStore.forSite(site).clearVisible(site) })
+                    ContinueHero(history.first())
+                    val rest = history.drop(1)
                     if (rest.isNotEmpty()) {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 14.dp),
@@ -262,7 +271,7 @@ fun HomeScreen() {
             }
         }
 
-        val pool = HomeModel.top.ifEmpty { HomeModel.popular }
+        val pool = top.ifEmpty { popular }
         if (pool.isNotEmpty()) {
             item {
                 val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
@@ -270,19 +279,19 @@ fun HomeScreen() {
             }
         }
 
-        if (HomeModel.fresh.isNotEmpty()) {
+        if (fresh.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(Sort.LAST.label(site), onClick = { Router.openCatalog(sort = Sort.LAST) })
                     HomeModel.cachedDates[Sort.LAST]?.let { day ->
                         Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
                     }
-                    PosterRow(HomeModel.fresh.take(14))
+                    PosterRow(fresh.take(14))
                 }
             }
         }
 
-        if (HomeModel.popular.isNotEmpty()) {
+        if (popular.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(if (site.isAnime) "Сейчас смотрят" else "Сейчас читают", onClick = { Router.openCatalog(sort = Sort.VIEWS) })
@@ -290,7 +299,7 @@ fun HomeScreen() {
                         Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
                     }
                     Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HomeModel.popular.forEachIndexed { i, t ->
+                        popular.forEachIndexed { i, t ->
                             TitleRow(t, rank = i + 1, onClick = { Nav.push(Route.Detail(t)) })
                         }
                         if (HomeModel.popularHasNext) {
@@ -306,26 +315,26 @@ fun HomeScreen() {
             }
         }
 
-        if (HomeModel.newest.isNotEmpty()) {
+        if (newest.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("Новинки", onClick = { Router.openCatalog(sort = Sort.NEWEST) })
                     HomeModel.cachedDates[Sort.NEWEST]?.let { day ->
                         Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
                     }
-                    PosterRow(HomeModel.newest)
+                    PosterRow(newest)
                 }
             }
         }
 
-        if (HomeModel.top.isNotEmpty()) {
+        if (top.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("Лучшее по рейтингу", onClick = { Router.openCatalog(sort = Sort.RATING) })
                     HomeModel.cachedDates[Sort.RATING]?.let { day ->
                         Text("Сохранено · $day", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
                     }
-                    PosterRow(HomeModel.top)
+                    PosterRow(top)
                 }
             }
         }

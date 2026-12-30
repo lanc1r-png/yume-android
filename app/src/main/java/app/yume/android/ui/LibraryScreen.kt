@@ -1,5 +1,8 @@
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -25,7 +28,7 @@ fun LibraryScreen(page: String) {
     val site = session.site
     if (site == Site.HENTAI && page != "Коллекции") return
     val shelves = remember(session, Shelves.revision.intValue) { runCatching { Shelves.read(site) }.getOrNull() }
-    val titles = FavoritesStore.items.distinctBy { it.id }
+    val titles = FavoritesStore.items.filter { ProfilePrivacy.state.allows(site,it.id) }.distinctBy { it.id }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         OneHeader(page, Nav::pop)
         if (shelves == null) {
@@ -223,7 +226,7 @@ private fun Collections(session: Session, titles: List<Title>, data: Shelves) {
 @Composable
 private fun Picks(session: Session, titles: List<Title>, data: Shelves) {
     val pool = HomeModel.popular + HomeModel.newest + HomeModel.fresh + HomeModel.top
-    val picks = suggest(session.site, data, titles, pool)
+    val picks = suggest(session.site, data, titles, pool.filter { ProfilePrivacy.state.shared(session.site,it.id) })
     LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Text("Здесь учитываются ваше избранное, оценки и ответы на этом устройстве.")

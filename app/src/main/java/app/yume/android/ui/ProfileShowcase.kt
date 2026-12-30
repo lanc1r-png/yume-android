@@ -2,6 +2,9 @@
 
 package app.yume.android.ui
 
+import app.yume.android.data.ProfilePrivacy
+import app.yume.android.data.Section
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,23 +85,25 @@ private class Ach(val title: String, val value: Int, val steps: List<Int>, val u
 @Composable
 fun ProfileShowcase(total: Int) {
     val site = Site.current
+    val privacy = ProfilePrivacy.state
+    if (site == Site.HENTAI) return
     val book = site.isBook
     val userId = AuthStore.user?.id
     @Suppress("UNUSED_VARIABLE") val fv = SiteFolders.version
     var genres by remember(site) { mutableStateOf(UserGenreStats.genres(site)) }
-    LaunchedEffect(site, userId) { if (userId != null) genres = UserGenreStats.load(userId) }
+    LaunchedEffect(site, userId, privacy) { if (userId != null && privacy.show(Section.GENRES) && !privacy.restricted(site)) genres = UserGenreStats.load(userId) }
 
     // Любимые — папка сайта
     val fav = SiteFolders.favorite(site)
-    val byId = FavoritesStore.items.associateBy { it.id }
+    val byId = FavoritesStore.items.filter { privacy.shared(site,it.id) }.associateBy { it.id }
     val favs = fav?.ids?.mapNotNull { byId[it] }.orEmpty()
-    if (favs.isNotEmpty()) {
+    if (privacy.show(Section.FAVORITES) && favs.isNotEmpty()) {
         Text("Любимые", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Rail(favs.take(15), { null }, { null })
     }
 
-    val recent = HistoryStore.items.take(10)
-    if (recent.isNotEmpty()) {
+    val recent = HistoryStore.items.filter { privacy.shared(site,it.title.id) }.take(10)
+    if (privacy.show(Section.HISTORY) && recent.isNotEmpty()) {
         Text(if (book) "Сейчас читаю" else "Сейчас смотрю", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         val byTitle = recent.associateBy { it.title.id }
         Rail(
@@ -114,7 +119,7 @@ fun ProfileShowcase(total: Int) {
         )
     }
 
-    if (genres.size >= 3) {
+    if (privacy.show(Section.GENRES) && !privacy.restricted(site) && genres.size >= 3) {
         Text("Мои жанры", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Card {
             val top = genres.take(5)
@@ -137,6 +142,7 @@ fun ProfileShowcase(total: Int) {
     }
 
     // За неделю
+    if (!privacy.show(Section.ACTIVITY)) return
     val days = ActivityStore.days()
     val names = listOf("Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб")
     val week = (6 downTo 0).map { back ->
@@ -170,14 +176,17 @@ fun ProfileShowcase(total: Int) {
         }
     }
 
+    if (!privacy.show(Section.AWARDS)) return
     // Достижения
     val chapters = days.values.sumOf { if (book) it.manga + it.novels else it.episodes }
-    val doneFolder = SiteFolders.get(site).firstOrNull { it.name.contains("прочитан", true) || it.name.contains("просмотр", true) }?.ids?.size ?: 0
-    val achs = listOf(
-        Ach("Дней подряд", AuthStore.user?.streak ?: 0, listOf(3, 7, 30, 100, 365), "дн."),
-        Ach(if (book) "Глав прочитано" else "Серий просмотрено", chapters, listOf(10, 100, 500, 1000, 5000), if (book) "гл." else "эп."),
-        Ach(if (book) "Дочитано" else "Досмотрено", doneFolder, listOf(1, 10, 50, 100, 500), "тайтл."),
-        Ach("В библиотеке", total, listOf(10, 50, 100, 300, 1000), "тайтл."),
+    val doneFolder = SiteFolders.get(site).firstOrNull { it.name.contains("прочитан", true) || it.name.contains("просмотр", true) }?.ids?.count { privacy.shared(site,it) } ?: 0
+    val achs = listOfNotNull(
+        Ach("Дней активности подряд", ActivityStore.streak(days), listOf(3, 7, 30, 100, 365), "дн."),
+        Ach(if (book) "Глав за дни чтения" else "Запусков серий", chapters, listOf(10, 100, 500, 1000, 5000), if (book) "гл." else "эп."),
+        if (privacy.show(Section.LISTS)) Ach(if (book) "Дочитано" else "Досмотрено", doneFolder, listOf(1, 10, 50, 100, 500), "тайтл.") else null,
+        if (privacy.show(Section.LISTS) && !privacy.restricted(site))
+            Ach("В библиотеке", total, listOf(10, 50, 100, 500, 1000), "тайтл.") else null,
+        Ach("Дней чтения", days.values.count { it.manga + it.novels > 0 }, listOf(1, 7, 30, 100, 365), "дн."),
     )
     Text("Достижения", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     for (pair in achs.chunked(2)) {

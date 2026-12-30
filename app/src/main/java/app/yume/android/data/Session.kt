@@ -38,6 +38,7 @@ object Sessions {
         KV.select(Session.storageName(owner))
         Prefs.reload()
         current = Session(owner, Site.current, access)
+        ProfilePrivacy.reload()
         AuthStore.restore(current)
     }
 
