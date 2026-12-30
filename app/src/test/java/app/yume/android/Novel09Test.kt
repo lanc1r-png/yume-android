@@ -95,7 +95,7 @@ class Novel09Test {
         }
     }
 
-    @Test fun openLocalChapterBookmarkAndChangeMode() {
+    private fun openLocal(action: (Session) -> Unit) {
         val session = Sessions.current
         Prefs.selectNovelMode("scroll")
         DownloadManager.enqueue(title,listOf(ch),listOf(ch))
@@ -127,6 +127,11 @@ class Novel09Test {
                 assertEquals(at.offset, BookmarkStore.items.single().textOffset)
                 assertTrue(BookmarkStore.items.single().snippet.startsWith("Маяк"))
             }
+            action(session)
+        } finally { host.pause().stop().destroy() }
+    }
+
+    @Test fun openLocalChapterBookmarkAndChangeMode() = openLocal { session ->
             compose.onNodeWithContentDescription("Настройки чтения").performClick()
             compose.mainClock.advanceTimeBy(1000)
             compose.onNodeWithText("А+").performClick()
@@ -139,6 +144,28 @@ class Novel09Test {
             compose.mainClock.advanceTimeBy(500)
             assertEquals(at, NovelPosition.load(session,14,19))
             assertEquals(20f, KV.getFloat("reader.font",0f),0f)
-        } finally { host.pause().stop().destroy() }
+    }
+
+    @Test fun scrollAndReturnToBookmarkInSameChapter() = openLocal { session ->
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2000)
+        compose.waitForIdle()
+        val moved = requireNotNull(NovelPosition.load(session,14,19))
+        assertEquals(at.block, moved.block)
+        assertTrue("The swipe should advance inside the same paragraph: $moved", moved.offset > at.offset)
+        compose.onNodeWithContentDescription("Закладки и заметки").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText(BookmarkStore.items.single().snippet).performClick()
+        compose.mainClock.advanceTimeBy(1200)
+        compose.waitForIdle()
+        assertEquals(at, NovelPosition.load(session,14,19))
+        compose.onNodeWithContentDescription("Убрать закладку").assertExists()
+    }
+
+    @Test fun contentsKeepOriginalIndicesEvenWithRepeatedImages() {
+        val blocks = listOf(Block.Para(listOf(Run("Текст"))), Block.Image("file:///same"),
+            Block.Rule, Block.Heading("Остров"), Block.Image("file:///same"))
+        assertEquals(listOf(1 to "Иллюстрация 1", 3 to "Остров", 4 to "Иллюстрация 2"), novelContents(blocks))
+        assertTrue(novelContents(blocks.take(1)).isEmpty())
     }
 }

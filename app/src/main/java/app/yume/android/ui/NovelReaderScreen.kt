@@ -136,9 +136,9 @@ import app.yume.android.data.sourceText
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
-internal data class Fragment(val start: Int, val end: Int, val position: NovelPosition)
+internal data class NovelFragment(val start: Int, val end: Int, val position: NovelPosition)
 internal sealed class NovelPage(val first: NovelPosition?) {
-    class Text(val text: CharSequence, val parts: List<Fragment>) : NovelPage(parts.firstOrNull()?.position)
+    class Text(val text: CharSequence, val parts: List<NovelFragment>) : NovelPage(parts.firstOrNull()?.position)
     class Img(val url: String, val block: Int) : NovelPage(NovelPosition(block))
 }
 
@@ -183,7 +183,7 @@ internal fun paginate(
     indent: Boolean = false,
 ): List<NovelPage> {
     val pages = ArrayList<NovelPage>()
-    val ranges = ArrayList<Fragment>()
+    val ranges = ArrayList<NovelFragment>()
     var cursor = 0
     var sb = SpannableStringBuilder()
     val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -226,13 +226,13 @@ internal fun paginate(
             val a = layout.getLineStart(s)
             val b = layout.getLineEnd(e - 1)
             while (cursor < ranges.size && ranges[cursor].end <= a) cursor++
-            val parts = mutableListOf<Fragment>()
+            val parts = mutableListOf<NovelFragment>()
             var j = cursor
             while (j < ranges.size && ranges[j].start < b) {
                 val r = ranges[j++]
                 val start = maxOf(a, r.start)
                 val end = minOf(b, r.end)
-                if (end > start) parts.add(Fragment(start - a, end - a, NovelPosition(r.position.block, start - r.start)))
+                if (end > start) parts.add(NovelFragment(start - a, end - a, NovelPosition(r.position.block, start - r.start)))
             }
             pages.add(NovelPage.Text(SpannedString(sb.subSequence(a, b)), parts))
             s = e
@@ -248,7 +248,7 @@ internal fun paginate(
     for ((i, b) in blocks.withIndex()) {
         if (b !is Block.Image) {
             val start = sb.length
-            ranges.add(Fragment(start, start + b.sourceText().length, NovelPosition(i)))
+            ranges.add(NovelFragment(start, start + b.sourceText().length, NovelPosition(i)))
         }
         when (b) {
             is Block.Para -> {
@@ -669,7 +669,7 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
 
     if (showBookmarks) {
         BookmarksSheet(
-            titleKey = title.readKey, chapters = chapters,
+            titleKey = title.readKey, chapters = chapters, chapterId = chapterId, blocks = blocks,
             onJump = { chId, pos ->
                 val ci = chapters.indexOfFirst { it.id == chId }
                 if (ci >= 0) {
@@ -872,6 +872,9 @@ private fun ScrollBody(
             item { Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = colors.fg) } }
         }
         items(blocks.size) { i ->
+            DisposableEffect(layouts, i) {
+                onDispose { layouts.remove(i); images.remove(i) }
+            }
             val marked = Modifier.then(hl(i)).pointerInput(i) {
                 detectTapGestures(onLongPress = { onLongBlock(i) }, onTap = { onTap() })
             }
@@ -942,24 +945,43 @@ fun ChapterDownloadButton(title: Title, chapter: Chapter, all: List<Chapter>) {
     }) { Text(label) }
 }
 
-/** Закладки, выделения и заметки к этому тайтлу. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+internal fun novelContents(blocks: List<Block>): List<Pair<Int, String>> = buildList {
+    var image = 0
+    for ((i, block) in blocks.withIndex()) {
+        when (block) {
+            is Block.Heading -> add(i to block.text)
+            is Block.Image -> add(i to "Иллюстрация " + (++image))
+            else -> Unit
+        }
+    }
+}
+
 @Composable
-private fun BookmarksSheet(titleKey: Int, chapters: List<Chapter>, onJump: (Int, NovelPosition) -> Unit, onClose: () -> Unit) {
+private fun BookmarksSheet(titleKey: Int, chapters: List<Chapter>, chapterId: Int?, blocks: List<Block>,
+    onJump: (Int, NovelPosition) -> Unit, onClose: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
-    val bms = BookmarkStore.items.filter { it.titleKey == titleKey }.sortedByDescending { it.created }
+    val contents = remember(blocks) { novelContents(blocks) }
+    val bms = BookmarkStore.items.filter { it.isText && it.titleKey == titleKey }.sortedByDescending { it.created }
     val hls = HighlightStore.items.filter { it.titleKey == titleKey }.sortedByDescending { it.created }
     var noteFor by remember { mutableStateOf<String?>(null) }
     var noteText by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Закладки и заметки", style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Закладки ${bms.size}") })
                 FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Выделения ${hls.size}") })
+                if (contents.isNotEmpty()) FilterChip(tab == 2, { tab = 2 }, { Text("Содержание") })
             }
             LazyColumn(Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (tab == 0) {
+                if (tab == 2 && chapterId != null) {
+                    items(contents, key = { it.first }) { (block, label) ->
+                        Surface(onClick = { onJump(chapterId, NovelPosition(block)) },
+                            shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                            Text(label, Modifier.fillMaxWidth().padding(14.dp))
+                        }
+                    }
+                } else if (tab == 0) {
                     if (bms.isEmpty()) item { Text("Закладок пока нет. Нажмите значок закладки вверху в читалке.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(bms, key = { it.id }) { b ->
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable(enabled = chapters.any { it.id == b.chapterID }) { onJump(b.chapterID, NovelPosition(b.position.coerceAtLeast(0), b.textOffset, b.fraction)) }.padding(12.dp)) {
