@@ -152,7 +152,6 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
         val title = route.title
         val scope = rememberCoroutineScope()
         val cursor = remember { PlaybackCursor(session, episode.id) }
-        var request by remember { mutableIntStateOf(0) }
         var resolver by remember { mutableStateOf<Job?>(null) }
         var timeout by remember { mutableStateOf<Job?>(null) }
         var chooser by remember { mutableStateOf(false) }
@@ -398,14 +397,14 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             }
         }
 
-        LaunchedEffect(request) {
-            if (!cursor.active) return@LaunchedEffect
+        suspend fun loadEpisode() {
+            if (!cursor.active) return
             loading = true
             error = null
             try {
                 val r = load?.invoke(episode.id) ?: Api.variants(episode.id, title.id, session)
                 ensureActive()
-                if (!cursor.active) return@LaunchedEffect
+                if (!cursor.active) return
                 variants = r.variants
                 val first = variants.firstOrNull { it.title == lastVoice && it.player == lastSource }
                     ?: variants.firstOrNull { it.player == lastSource }
@@ -424,6 +423,8 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             }
             loading = false
         }
+
+        LaunchedEffect(Unit) { loadEpisode() }
 
         // сохраняем позицию каждые 5 секунд
         LaunchedEffect(player) {
@@ -559,7 +560,10 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
                         variants = emptyList()
                         current = null
                         qualities = emptyList()
-                        request++
+                        if (!loading && cursor.active) {
+                            loading = true
+                            scope.launch { loadEpisode() }
+                        }
                     }) { Text("Повторить загрузку") }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

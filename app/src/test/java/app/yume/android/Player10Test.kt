@@ -140,8 +140,11 @@ class Player10Test {
             compose.onNodeWithText("Сезон 2 · Серия 3").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(listOf(101,103), calls)
-            compose.onNodeWithText("Повторить загрузку").performSemanticsAction(SemanticsActions.OnClick)
-            settle()
+            compose.onNodeWithText("Повторить загрузку").performClick()
+            compose.waitUntil(5000) {
+                settle(100)
+                calls.size >= 3
+            }
             compose.onNodeWithText("Серия 3").assertExists()
             assertTrue(cancelled)
             assertEquals(listOf(101,103,103), calls)
