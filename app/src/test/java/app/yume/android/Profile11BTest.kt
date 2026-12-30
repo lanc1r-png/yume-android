@@ -146,16 +146,29 @@ class Profile11BTest {
         ActivityStore.record(manga,5,"Глава 5")
         val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
+            compose.mainClock.autoAdvance = false
+            fun settle() {
+                repeat(2) {
+                    compose.mainClock.advanceTimeBy(600)
+                    compose.waitForIdle()
+                }
+            }
             host.get().setContent {
                 MaterialTheme {
                     if (Nav.stack.lastOrNull() is Route.Stats) StatsScreen { Nav.pop() }
                     else ProfileScreen()
                 }
             }
+            settle()
             compose.onNodeWithText("Моя активность").performClick()
+            settle()
+            assertTrue(Nav.stack.lastOrNull() is Route.Stats)
             compose.onNodeWithText("Север · Глава 5").assertExists()
             compose.onNodeWithContentDescription("Предыдущий месяц").performClick()
+            settle()
             compose.onNodeWithText("Север · Глава 5").assertDoesNotExist()
+            val previous = LocalDate.now().withDayOfMonth(1).minusMonths(1)
+            compose.onNodeWithContentDescription("$previous · 0").assertExists()
         } finally { host.pause().stop().destroy() }
     }
 }
