@@ -247,7 +247,7 @@ private fun VisionTools(page: VisionPage, preview: VisionImage, direction: Boole
             TextButton({ rtl=!rtl }) { Text(if (rtl) "RTL" else "LTR") }
             if (regions.isNotEmpty()) {
                 TextButton({ choose(current-1) },enabled=current>0) { Text("Назад") }
-                Text("${current+1} / ${regions.size}")
+                Text("${current+1} из ${regions.size}")
                 TextButton({ choose(current+1) },enabled=current<regions.lastIndex) { Text("Далее") }
                 TextButton({ editing=!editing }) { Text(if (editing) "Отмена" else "Исправить") }
                 TextButton({ move(current-1) },enabled=current>0) { Text("Раньше") }
