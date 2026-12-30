@@ -294,7 +294,10 @@ object Api {
         for (id in f.types.sorted()) q.add("types[]" to id.toString())
         for (id in f.statuses.sorted()) q.add("status[]" to id.toString())
         val root = rawRoot(site.apiPath, q, session)
-        val items = root.optJSONArray("data").objects().filter { Discovery.accepts(site, it) }.mapNotNull { Title.fromJson(it) }
+        require(Discovery.accepts(site, root))
+        val items = root.optJSONArray("data").objects().filter {
+            Discovery.accepts(site, it) && (withSite || !site.isManga || it.has("site_id") || it.has("site_ids"))
+        }.mapNotNull { Title.fromJson(it) }
         val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
         return CatalogPage(CatalogSettings.verify(f, items), hasNext)
     }
@@ -446,17 +449,16 @@ object Api {
         return Similar(sim, lists[1].filter { it.id !in simIds }, notes.joinToString("; "))
     }
 
-    /** Число серий или глав и дата последнего выхода (поля ищем по смыслу имени). */
-    suspend fun updateInfo(slug: String?, session: Session): Pair<Int?, Long?> {
-        if (slug.isNullOrEmpty()) return null to null
-        val root = try {
-            J.parse(raw(session.site.apiPath + "/" + slug, operation = session))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        } ?: return null to null
-        return FavUpdate.parse(root)
+    internal suspend fun partSnapshot(session: Session, title: Title): PartSnapshot {
+        val anime = session.site.isAnime
+        val path = if (anime) "/episodes" else "/manga/" + requireNotNull(title.slugUrl?.takeIf { it.isNotBlank() }) + "/chapters"
+        return ReleaseScan.collect(session.site, title.id) { page ->
+            val query = buildList {
+                if (anime) add("anime_id" to title.id.toString())
+                if (page > 1) add("page" to page.toString())
+            }
+            rawRoot(path, query, session)
+        }
     }
 
     suspend fun details(slug: String): Title {
@@ -583,6 +585,15 @@ object Api {
         val b = base.trimEnd('/')
         val h = if (href.startsWith("/")) href else "/$href"
         return "$b$h"
+    }
+
+    internal suspend fun translation(session: Session, title: Int, id: Int): String? {
+        session.checkCurrent()
+        require(session.site == Site.ANIME)
+        val root = rawRoot("/episodes/$id", operation = session)
+        session.checkCurrent()
+        require(Discovery.accepts(session.site, root))
+        return CalendarEntry.translation(root.optJSONObject("data") ?: root, title, id)
     }
 
     suspend fun variants(episodeId: Int): VariantsResult {
