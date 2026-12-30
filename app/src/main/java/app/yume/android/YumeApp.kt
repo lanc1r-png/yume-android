@@ -64,6 +64,7 @@ sealed class Route {
     class Login : Route()
     class Friends : Route()
     class Offline : Route()
+    class MyFiles : Route()
     class Library(val page: String) : Route()
     class NewInFavorites : Route()
     class SiteLog : Route()
@@ -159,6 +160,7 @@ fun YumeApp() {
                             is Route.Stats -> app.yume.android.ui.StatsScreen(onClose = { Nav.pop() })
                             is Route.Library -> app.yume.android.ui.LibraryScreen(route.page)
                             is Route.NewInFavorites -> app.yume.android.ui.NewInFavoritesScreen(onClose = { Nav.pop() })
+                            is Route.MyFiles -> app.yume.android.ui.MyFilesScreen { Nav.pop() }
                             is Route.Offline -> app.yume.android.ui.OfflineLibraryScreen(onClose = { Nav.pop() })
                             is Route.Friends -> app.yume.android.ui.FriendsScreen(onClose = { Nav.pop() })
                             is Route.FriendProfile -> app.yume.android.ui.FriendProfileScreen(route, onClose = { Nav.pop() })

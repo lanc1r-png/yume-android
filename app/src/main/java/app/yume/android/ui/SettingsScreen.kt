@@ -316,6 +316,7 @@ fun SettingsScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        OutlinedButton(onClick = { Nav.push(Route.MyFiles()) }) { Text("Мои файлы") }
         if (site.isBook) {
             SectionTitle("Загрузки")
             Text(

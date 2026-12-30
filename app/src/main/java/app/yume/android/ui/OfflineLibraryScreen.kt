@@ -49,6 +49,7 @@ fun OfflineLibraryScreen(onClose: () -> Unit) {
                 enabled = shown.any { DownloadManager.canRemove(it) }) { Text("Очистить") }
         }
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton({ Nav.push(Route.MyFiles()) }) { Text("Мои файлы") }
             FilterChip(!trip, { trip = false }, { Text("Все") })
             FilterChip(trip, { trip = true }, { Text("В дорогу") })
         }

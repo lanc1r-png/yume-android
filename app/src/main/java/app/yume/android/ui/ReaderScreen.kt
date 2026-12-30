@@ -690,7 +690,7 @@ private fun Modifier.trimSides(percent: Int): Modifier {
 }
 
 @Composable
-private fun ZoomSurface(onZoom: (Boolean) -> Unit, tap: (Float) -> Unit, content: @Composable () -> Unit) {
+internal fun ZoomSurface(onZoom: (Boolean) -> Unit, tap: (Float) -> Unit, content: @Composable () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var x by remember { mutableFloatStateOf(0f) }
     var y by remember { mutableFloatStateOf(0f) }
