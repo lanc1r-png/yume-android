@@ -45,12 +45,26 @@ internal data class VisionImage(val bounds: Area, val bitmap: Bitmap)
 internal fun VisionPage.decode(ctx: Context, crop: Area? = null): VisionImage {
     session.checkCurrent()
     fun read(file: File): VisionImage {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds=true }
+        BitmapFactory.decodeFile(file.path,bounds)
+        val original = Area(0,0,bounds.outWidth,bounds.outHeight)
+        val region = crop ?: original
+        require(region.r<=original.r && region.b<=original.b)
+        // A bounded overview also works with formats without region support.
+        if (crop == null || max(original.w,original.h)<=1280) {
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize=1
+                while (max(original.w,original.h).toLong()>1280L*inSampleSize) inSampleSize*=2
+            }
+            val decoded=requireNotNull(BitmapFactory.decodeFile(file.path,opts))
+            session.checkCurrent()
+            val bitmap = if (crop == null) decoded else
+                Bitmap.createBitmap(decoded,region.l,region.t,region.w,region.h)
+            return VisionImage(region,bitmap)
+        }
         val decoder = requireNotNull(BitmapRegionDecoder.newInstance(file.path,false))
         try {
-            val original = Area(0,0,decoder.width,decoder.height)
-            val region = crop ?: original
-            require(region.r<=original.r && region.b<=original.b)
-            val limit = if (crop == null) 1280 else 3072
+            val limit = 3072
             val options = BitmapFactory.Options().apply {
                 inSampleSize = 1
                 while (max(region.w,region.h).toLong() > limit.toLong()*inSampleSize ||
@@ -128,6 +142,7 @@ private fun VisionTools(page: VisionPage, preview: VisionImage, direction: Boole
     val guided=tool==Tool.PANELS || tool==Tool.TEXT
 
     LaunchedEffect(crop) {
+        if (preview.bitmap.width == full.w && preview.bitmap.height == full.h) return@LaunchedEffect
         delay(80)
         val target=crop
         try { sharp=withContext(Dispatchers.IO) { page.decode(ctx,target) } }
