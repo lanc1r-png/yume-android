@@ -66,7 +66,7 @@ object FavNames {
     }
 }
 
-internal data class PartSnapshot(val ids: Set<Int>, val release: Long? = null)
+internal data class PartSnapshot(val ids: Set<Int>, val release: Long? = null, val events: List<CalendarEntry> = emptyList())
 
 /** Milliseconds since 1970. A missing baseline is distinct from a verified empty list. */
 internal data class ReleaseState(
@@ -77,6 +77,7 @@ internal data class ReleaseState(
     val failed: Long? = null,
     val changed: Long? = null,
     val release: Long? = null,
+    val events: List<CalendarEntry> = emptyList(),
 ) {
     fun due(now: Long): Boolean {
         val last = failed ?: checked ?: return true
@@ -88,12 +89,12 @@ internal data class ReleaseState(
         val ids = snapshot.ids
         val added = if (checked == null) emptySet() else (ids - current) - retired
         return ReleaseState(ids, (retired + current) - ids, (unread intersect ids) + added,
-            now, null, if (added.isEmpty()) changed else now, snapshot.release)
+            now, null, if (added.isEmpty()) changed else now, snapshot.release, snapshot.events)
     }
 
     fun json() = JSONObject().put("ids", JSONArray(current)).put("retired", JSONArray(retired))
         .put("unread", JSONArray(unread)).put("checked", checked).put("failed", failed)
-        .put("changed", changed).put("release", release).toString()
+        .put("changed", changed).put("release", release).put("events", JSONArray(events.map { it.json() })).toString()
 
     companion object {
         fun parse(raw: String): ReleaseState {
@@ -102,7 +103,8 @@ internal data class ReleaseState(
             fun time(key: String) = (o.opt(key) as? Number)?.toLong()
             val current = ids("ids")
             return ReleaseState(current, ids("retired"), ids("unread") intersect current,
-                time("checked"), time("failed"), time("changed"), time("release"))
+                time("checked"), time("failed"), time("changed"), time("release"),
+                o.optJSONArray("events")?.let { a -> List(a.length()) { CalendarEntry.parse(a.getJSONArray(it)) } }.orEmpty())
         }
     }
 }
@@ -111,6 +113,8 @@ internal object ReleaseScan {
     // Validate all pages before replacing a title's last successful result.
     suspend fun collect(site: Site, titleId: Int, page: suspend (Int) -> JSONObject): PartSnapshot {
         val ids = linkedSetOf<Int>()
+        val events = mutableMapOf<Int, CalendarEntry>()
+        val now = System.currentTimeMillis()
         var latest: Long? = null
         var number = 1
         while (true) {
@@ -125,6 +129,7 @@ internal object ReleaseScan {
                 if (row.has(parent)) require(J.int(row.opt(parent)) == titleId)
                 val id = row.get("id").toString().toInt()
                 require(id > 0)
+                CalendarEntry.from(site, id, row, now)?.let { events[id] = it }
                 ids.add(id)
                 val date = J.str(row.opt("created_at")) ?: continue
                 val ms = runCatching { java.time.Instant.parse(date).toEpochMilli() }.getOrNull() ?: continue
@@ -139,7 +144,9 @@ internal object ReleaseScan {
             }
             if (!more) {
                 if (number > 1) require(rows.length() > 0)
-                return PartSnapshot(ids, latest)
+                val upcoming = events.values.filter { it.at > now }.sortedBy { it.at }
+                val past = events.values.filter { it.at <= now }.sortedByDescending { it.at }
+                return PartSnapshot(ids - upcoming.map { it.id }.toSet(), latest, upcoming.take(20) + past.take(40))
             }
             require(ids.size > before)
             number++

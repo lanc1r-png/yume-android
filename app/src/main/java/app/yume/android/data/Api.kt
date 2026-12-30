@@ -584,6 +584,15 @@ object Api {
         return "$b$h"
     }
 
+    internal suspend fun translation(session: Session, title: Int, id: Int): String? {
+        session.checkCurrent()
+        require(session.site == Site.ANIME)
+        val root = rawRoot("/episodes/$id", operation = session)
+        session.checkCurrent()
+        require(Discovery.accepts(session.site, root))
+        return CalendarEntry.translation(root.optJSONObject("data") ?: root, title, id)
+    }
+
     suspend fun variants(episodeId: Int): VariantsResult {
         val text = raw("/episodes/$episodeId")
         val servers = try {

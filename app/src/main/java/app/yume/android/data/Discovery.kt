@@ -192,6 +192,12 @@ internal object LibrarySearch {
                 val stub = JSONObject().put("id", ref.second).put("name", "Тайтл №" + ref.second)
                 Title.fromJson(stub)?.let(::include)
             }
+            val shelves = runCatching { Shelves.read(site) }.getOrNull()
+            for (id in titles.keys) {
+                val mark = shelves?.get(id) ?: continue
+                if (mark.tags.isNotEmpty()) notes.getOrPut(site to id) { mutableListOf() }
+                    .add(mark.tags.joinToString(" ") { "#$it" })
+            }
             titles.values.map { SearchHit(site, it, notes[site to it.id].orEmpty().joinToString(" · ")) }
         }
     }

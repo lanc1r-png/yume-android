@@ -217,6 +217,15 @@ fun HomeScreen() {
             }
         }
 
+        if (site != Site.HENTAI) item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (page in listOf("Для вас", "Календарь")) {
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { Nav.push(Route.Library(page)) }, modifier = Modifier.weight(1f),
+                    ) { Text(page) }
+                }
+            }
+        }
         val err = HomeModel.error
         if (err != null && HomeModel.fresh.isEmpty()) {
             item {

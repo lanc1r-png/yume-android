@@ -185,6 +185,10 @@ fun FavoritesScreen() {
                         }
                     }
                 }
+                Row {
+                    TextButton(onClick = { Nav.push(Route.Library("Коллекции")) }) { Text("Коллекции") }
+                    TextButton(onClick = { Nav.push(Route.Offline()) }) { Text("Скачанные") }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                     FavChip("Все ${all.size}", filter == null, null, { filter = null })
                     for (st in ListStatus.entries) {

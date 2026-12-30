@@ -21,7 +21,8 @@ internal object BackupFormat {
         "novel.mode", "novel.anim", "off.limitGB", "off.overflow", "reader.theme", "fav.sort")
     private val historyKeys = setOf("search.history", "catalog.recent.public", "catalog.recent.private")
     private val annotation = Regex("""search\.annotation\.(anime|manga|ranobe|hentai)\.[0-9]+""")
-    private fun json(k: String) = annotation.matches(k) || k in media || k in objects || arrays.matches(k) ||
+    private val shelves = setOf(Site.ANIME, Site.MANGA, Site.RANOBE).map { Shelves.key(it) }
+    private fun json(k: String) = k in shelves || annotation.matches(k) || k in media || k in objects || arrays.matches(k) ||
         (title.matches(k) && k.startsWith("manga.tprefs."))
     private fun supported(k: String) = json(k) || k in numbers || k in strings || k in bools ||
         k in historyKeys || title.matches(k) || k.matches(Regex("""accent\.android\.(manga|anime|ranobe|hentai)"""))
@@ -73,6 +74,7 @@ internal object BackupFormat {
         }
         val o = root as JSONObject
         when {
+            k in shelves -> Shelves.decode(o)
             annotation.matches(k) -> {
                 val title = requireNotNull(Title.fromJson(o.getJSONObject("title")))
                 require(title.id == k.substringAfterLast('.').toInt() && o.get("text") is String)

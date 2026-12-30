@@ -126,8 +126,10 @@ object FavMetaStore {
         KV.putString("new.lastVisit." + Site.current.key, System.currentTimeMillis().toString())
     }
 
-    fun setStatus(t: Title, s: ListStatus?) {
-        map[key(t)] = (map[key(t)] ?: FavMeta()).copy(status = s?.key)
+    fun setStatus(t: Title, s: ListStatus?) = setStatuses(listOf(t), s)
+
+    fun setStatuses(titles: List<Title>, s: ListStatus?) {
+        for (t in titles) map[key(t)] = (map[key(t)] ?: FavMeta()).copy(status = s?.key)
         save()
     }
 
