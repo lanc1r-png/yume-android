@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -139,7 +140,8 @@ class Discussion07Test {
 
     @Test fun chapterChangeCancelsReplyAndKeepsExpansion() {
         init()
-        val chapter = androidx.compose.runtime.mutableIntStateOf(42)
+        val chapter = kotlinx.coroutines.flow.MutableStateFlow(42)
+        var rendered = 0
         var cancelled = false
         var requests = 0
         val loader: CommentLoader = { target, _, parent ->
@@ -156,35 +158,37 @@ class Discussion07Test {
             host.get().setContent {
                 MaterialTheme {
                     CompositionLocalProvider(LocalCommentLoader provides loader) {
-                        CommentsSheet("Глава " + chapter.intValue, chapter.intValue, "chapter", true) {}
+                        val id = chapter.collectAsState().value
+                        androidx.compose.runtime.SideEffect { rendered = id }
+                        CommentsSheet("Глава $id", id, "chapter", true) {}
                     }
                 }
             }
             fun settle() {
-                repeat(4) {
+                compose.mainClock.advanceTimeBy(600)
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(600)
+            }
+            fun changeChapter(id: Int) {
+                compose.runOnUiThread { chapter.value = id }
+                compose.waitUntil(5000) {
+                    compose.mainClock.advanceTimeBy(100)
                     compose.waitForIdle()
-                    compose.mainClock.advanceTimeBy(500)
+                    rendered == id && compose.onAllNodesWithText("Глава $id").fetchSemanticsNodes().isNotEmpty()
                 }
+                settle()
             }
             settle()
             compose.onNodeWithText("Ответы (2)").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             compose.onNodeWithText("Скрыть ответы").assertExists()
-            compose.runOnIdle { chapter.intValue = 43 }
-            settle()
+            changeChapter(43)
             assertTrue(cancelled)
             compose.onNodeWithText("Сообщение 90").assertExists()
             compose.onNodeWithText("Сообщение 1").assertDoesNotExist()
-            compose.runOnIdle { chapter.intValue = 42 }
-            settle()
-            compose.onNodeWithText("Глава 42").assertExists()
+            changeChapter(42)
             compose.onNodeWithText("Сообщение 90").assertDoesNotExist()
-            val visibleText = compose.onAllNodes(hasTextExactly("Скрыть ответы")).fetchSemanticsNodes()
-            if (visibleText.isEmpty()) {
-                val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Text))
-                    .fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text] }
-                fail("After returning to chapter 42: $texts")
-            }
+            compose.onNodeWithText("Скрыть ответы").assertExists()
             compose.onNodeWithText("Ещё ответы").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             compose.onAllNodesWithText("Сообщение 2").assertCountEquals(1)
