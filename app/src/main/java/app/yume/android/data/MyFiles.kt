@@ -12,7 +12,6 @@ import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
 import java.util.UUID
@@ -76,12 +75,15 @@ internal class MyFiles(ctx: Context, private val session: Session,
     }
     private fun write(dir: File, book: ImportedBook) {
         val file = AtomicFile(File(dir,"book.json"))
+        val encoded = book.json().toString().toByteArray()
         val out = file.startWrite()
         try {
-            out.write(book.json().toString().toByteArray())
+            out.write(encoded)
+            out.fd.sync()
             checkOwner()
             file.finishWrite(out)
         } catch (e: Throwable) { file.failWrite(out); throw e }
+        check(file.readFully().contentEquals(encoded))
     }
     suspend fun list(): List<ImportedBook> = gate.withLock {
         checkOwner()

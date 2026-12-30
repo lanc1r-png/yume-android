@@ -137,14 +137,14 @@ class Files16Test {
     @Test fun pdfFromAndroidDocument() = runBlocking {
         val pdf=android.graphics.pdf.PdfDocument()
         val bytes=ByteArrayOutputStream()
-        pdf.use {
+        try {
             for (i in 1..2) {
                 val page=pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(120,160,i).create())
                 page.canvas.drawColor(if (i==1) red else blue)
                 pdf.finishPage(page)
             }
             pdf.writeTo(bytes)
-        }
+        } finally { pdf.close() }
         assertEquals(ImportResult(1,0),shelf.ingest(Selection(listOf(pick("comic.pdf",bytes.toByteArray())))))
         val b=shelf.list().single()
         assertEquals(2,b.count)
