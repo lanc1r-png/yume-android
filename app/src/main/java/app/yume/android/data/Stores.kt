@@ -213,7 +213,7 @@ object HistoryStore {
 
     fun recordChapter(title: Title, chapterId: Int, chapterTitle: String) {
         current.record(title, chapterId, chapterTitle)
-        ActivityStore.record(if (Site.current.isManga) "manga" else "novels", chapterId)
+        if (!Site.current.isManga) ActivityStore.record("novels", chapterId)
     }
 
     fun recordEpisode(title: Title, ep: EpisodeShort) {
@@ -349,7 +349,23 @@ object ReadStore {
         return chapterId in set
     }
 
+    fun completedCount(title: Title): Int {
+        val ids = read[title.readKey.toString()].orEmpty()
+        if (!Site.current.isManga) return ids.size
+        val snapshot = FavUpdater.state(title)
+        return if (snapshot.checked == null) ids.distinct().size
+            else ids.toSet().count { it in snapshot.current }
+    }
+
     fun lastChapter(titleKey: Int): Int? = last[titleKey.toString()]
+
+    fun resume(titleKey: Int, chapterId: Int) {
+        if (lastChapter(titleKey) == chapterId) return
+        last[titleKey.toString()] = chapterId
+        val o = JSONObject()
+        for ((key, value) in last) o.put(key, value)
+        KV.putString(LAST_KEY, o.toString())
+    }
 
     fun mark(titleKey: Int, chapterId: Int) {
         val k = titleKey.toString()
@@ -365,6 +381,9 @@ object ReadStore {
         last.clear()
         KV.remove(READ_KEY)
         KV.remove(LAST_KEY)
+        val editor = KV.sp.edit()
+        KV.all().keys.filter { it.startsWith("reader.v1.") }.forEach { editor.remove(it) }
+        editor.apply()
     }
 
     private fun save() {

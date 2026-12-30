@@ -493,26 +493,25 @@ object Api {
 
     // ---- Манга: страницы ----
 
-    @Volatile
-    private var cachedBases: List<String>? = null
+    private val cachedBases = java.util.WeakHashMap<Session, List<String>>()
     private const val FALLBACK_IMG = "https://img3.cdnlibs.org"
 
-    private suspend fun imageBases(): List<String> {
-        cachedBases?.let { return it }
+    private suspend fun imageBases(session: Session): List<String> {
+        synchronized(cachedBases) { cachedBases[session] }?.let { return it }
         var list: List<String> = emptyList()
         try {
-            val arr = rawRoot("/constants", listOf("fields[]" to "imageServers"))
+            val arr = rawRoot("/constants", listOf("fields[]" to "imageServers"), session)
                 .optJSONObject("data")?.optJSONArray("imageServers")
             if (arr != null) {
                 val mine = arr.objects().filter { srv ->
                     val ids = srv.optJSONArray("site_ids")
-                    ids == null || ids.length() == 0 || (0 until ids.length()).any { J.int(ids.opt(it)) == 1 }
+                    ids == null || ids.length() == 0 || (0 until ids.length()).any { J.int(ids.opt(it)) == session.site.id.toInt() }
                 }
                 val main = mine.filter { it.optString("id") == "main" }
                 val rest = mine.filter { it.optString("id") != "main" }
                 list = (main + rest).mapNotNull { J.str(it.opt("url")) }
                 if (list.isNotEmpty()) {
-                    cachedBases = list + (if (FALLBACK_IMG in list) emptyList() else listOf(FALLBACK_IMG))
+                    synchronized(cachedBases) { cachedBases[session] = (list + FALLBACK_IMG).distinct() }
                 }
             }
         } catch (e: ApiException) {
@@ -537,24 +536,43 @@ object Api {
         return base + (if (path.startsWith("/")) path else "/$path")
     }
 
-    suspend fun pages(slug: String, ch: Chapter): List<MangaPage> {
-        val root = J.parse(chapterRaw(slug, ch)) as? JSONObject ?: throw ApiException(0, "Некорректный ответ сервера")
+    suspend fun pages(slug: String, ch: Chapter, session: Session): List<MangaPage> {
+        require(session.site.isManga)
+        val root = rawRoot(chapterPath(slug), chapterQuery(ch), session)
         val d = root.optJSONObject("data") ?: throw ApiException(0, "Глава недоступна")
-        val raw = d.optJSONArray("pages").objects()
-        val bases = imageBases()
-        fun num(v: Any?): Float = ((J.clean(v) as? Number)?.toFloat()) ?: (J.int(v)?.toFloat() ?: 0f)
-        val out = ArrayList<MangaPage>()
-        for (p in raw) {
-            val path = J.str(p.opt("url")) ?: J.str(p.opt("image")) ?: continue
-            val urls = LinkedHashSet<String>()
-            for (b in bases) {
-                urls.add(resolve(path, b))
-                rawUrl(path, b)?.let { urls.add(it) }
-            }
-            if (urls.isEmpty()) continue
-            out.add(MangaPage(out.size, urls.toList(), num(p.opt("width")), num(p.opt("height"))))
+        require(Discovery.accepts(session.site, root) && Discovery.accepts(session.site, d))
+        if (d.has("id")) require(J.int(d.opt("id")) == ch.id) { "Сайт вернул другую главу" }
+        val bases = imageBases(session)
+        session.checkCurrent()
+        return parsePages(d.getJSONArray("pages"), bases)
+    }
+
+    internal fun parsePages(raw: org.json.JSONArray, bases: List<String>): List<MangaPage> {
+        fun num(v: Any?) = J.s(v)?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 0f
+        val rows = List(raw.length()) { raw.optJSONObject(it) }
+        val numbers = rows.map { p -> J.int(p?.opt("page")) ?: J.int(p?.opt("number")) }
+        val base = if (numbers.firstOrNull() == 0) 0 else 1
+        var previous = -1
+        val slots = numbers.mapIndexed { i, n ->
+            val slot = n?.minus(base) ?: (previous + 1)
+            if (slot <= previous || slot > raw.length() + 5000) i.also { previous = it }
+            else slot.also { previous = it }
         }
-        return out
+        val valid = slots.zipWithNext().all { (a,b) -> a < b }
+        return buildList {
+            for ((i,p) in rows.withIndex()) {
+                val slot = if (valid) slots[i] else i
+                while (size < slot) add(MangaPage(size, emptyList(), 0f, 0f))
+                val path = (J.str(p?.opt("url")) ?: J.str(p?.opt("image")))?.takeIf { it.isNotBlank() }
+                val urls = linkedSetOf<String>()
+                if (path != null) for (b in bases) {
+                    urls.add(resolve(path, b))
+                    rawUrl(path, b)?.let { urls.add(it) }
+                }
+                val stable = J.s(p?.opt("id"))?.takeIf { it.isNotBlank() && it != "0" }
+                add(MangaPage(slot, urls.toList(), num(p?.opt("width")), num(p?.opt("height")), stable))
+            }
+        }
     }
 
     // ---- Аниме: серии и видео ----

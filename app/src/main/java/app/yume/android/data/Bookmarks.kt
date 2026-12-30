@@ -18,8 +18,11 @@ data class Bookmark(
     val snippet: String,
     val note: String = "",
     val created: Double = now01(),
+    val pageId: String? = null,
+    val fraction: Float = 0f,
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("titleKey", titleKey).put("chapterID", chapterID)
+        .put("pageId", pageId).put("fraction", fraction)
         .put("chapterLabel", chapterLabel).put("position", position).put("isText", isText)
         .put("snippet", snippet).put("note", note).put("created", created)
 
@@ -30,6 +33,7 @@ data class Bookmark(
             return Bookmark(
                 o.optString("id").ifEmpty { UUID.randomUUID().toString().uppercase() }, t, c, o.optString("chapterLabel"),
                 o.optInt("position"), o.optBoolean("isText"), o.optString("snippet"), o.optString("note"), o.optDouble("created", now01()),
+                J.str(o.opt("pageId")), o.optDouble("fraction", 0.0).toFloat().takeIf { it in 0f..1f } ?: 0f,
             )
         }
     }
