@@ -73,6 +73,7 @@ private fun Collections(session: Session, titles: List<Title>, data: Shelves) {
     var filter by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(emptySet<Int>()) }
     var editor by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf(false) }
     val folders = data.marks.values.flatMap { it.folders }.distinct().sorted()
     val tags = data.marks.values.flatMap { it.tags }.distinct().sorted()
     val book = session.site.isBook
@@ -124,6 +125,17 @@ private fun Collections(session: Session, titles: List<Title>, data: Shelves) {
             }
         }
     }
+    if (removing) AlertDialog(onDismissRequest = { removing = false },
+        title = { Text("Удалить подборку?") },
+        text = { Text("Исчезнет только правило. Тайтлы и их метки останутся.") },
+        confirmButton = {
+            TextButton(onClick = {
+                Shelves.save(session, data.copy(rules = data.rules - filter.drop(2)))
+                select("")
+                removing = false
+            }) { Text("Удалить") }
+        },
+        dismissButton = { TextButton(onClick = { removing = false }) { Text("Отмена") } })
     editor?.let { action ->
         val editing = action == "Правила"
         val smart = action != "Изменить"
@@ -171,7 +183,10 @@ private fun Collections(session: Session, titles: List<Title>, data: Shelves) {
                     }
                     for (s in ListStatus.entries) Choice(s.title(book), status == s) { setStatus = true; status = s }
                 }
-                if (smart) Choice("Есть новые части", fresh) { fresh = !fresh }
+                if (smart) {
+                    Choice("Есть новые части", fresh) { fresh = !fresh }
+                    if (editing) TextButton(onClick = { editor = null; removing = true }) { Text("Удалить подборку") }
+                }
                 else if (session.site != Site.HENTAI) Strip {
                     Choice("Подписаться", follow == true) { follow = if (follow == true) null else true }
                     Choice("Отписаться", follow == false) { follow = if (follow == false) null else false }

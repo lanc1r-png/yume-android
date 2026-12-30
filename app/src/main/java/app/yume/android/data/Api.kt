@@ -294,7 +294,10 @@ object Api {
         for (id in f.types.sorted()) q.add("types[]" to id.toString())
         for (id in f.statuses.sorted()) q.add("status[]" to id.toString())
         val root = rawRoot(site.apiPath, q, session)
-        val items = root.optJSONArray("data").objects().filter { Discovery.accepts(site, it) }.mapNotNull { Title.fromJson(it) }
+        require(Discovery.accepts(site, root))
+        val items = root.optJSONArray("data").objects().filter {
+            Discovery.accepts(site, it) && (withSite || !site.isManga || it.has("site_id") || it.has("site_ids"))
+        }.mapNotNull { Title.fromJson(it) }
         val hasNext = root.optJSONObject("meta")?.opt("has_next_page") as? Boolean ?: items.isNotEmpty()
         return CatalogPage(CatalogSettings.verify(f, items), hasNext)
     }

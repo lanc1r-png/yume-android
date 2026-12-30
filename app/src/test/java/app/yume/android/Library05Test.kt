@@ -94,6 +94,53 @@ class Library05Test {
         assertNull(CalendarEntry.from(Site.RANOBE, 1, row, 1))
     }
 
+    @Test fun homeFeedbackAndCalendarSubscription() {
+        init()
+        val home = app.yume.android.ui.HomeModel
+        home.loading = true
+        home.fresh = listOf(title(3))
+        val now = System.currentTimeMillis()
+        val event = CalendarEntry(8, now, "8", false)
+        KV.putString("updates.ids.v1.manga.1", ReleaseState(current = setOf(8), checked = now, events = listOf(event)).json())
+        FavUpdater.reset()
+        val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            compose.mainClock.autoAdvance = false
+            host.get().setContent {
+                MaterialTheme {
+                    val page = Nav.stack.lastOrNull() as? Route.Library
+                    if (page == null) app.yume.android.ui.HomeScreen() else LibraryScreen(page.page)
+                }
+            }
+            fun tap(label: String) {
+                compose.mainClock.advanceTimeBy(500)
+                compose.onNodeWithText(label).performClick()
+            }
+            tap("Для вас")
+            tap("Не интересно")
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNodeWithText("Книга 3").assertDoesNotExist()
+            tap("Вернуть скрытые")
+            tap("Нравится")
+            compose.runOnIdle {
+                assertEquals(1, Shelves.read(Site.MANGA)[3].vote)
+                Nav.pop()
+            }
+            tap("Календарь")
+            tap("Подписаться")
+            tap("Подписки")
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNodeWithText("Книга 1").assertExists()
+            compose.runOnIdle {
+                assertTrue(Shelves.read(Site.MANGA)[1].follow)
+                assertFalse(Shelves.read(Site.MANGA)[2].follow)
+            }
+        } finally {
+            host.pause().stop().destroy()
+            home.reset()
+        }
+    }
+
     @Test fun favoritesToBulkCollection() {
         init()
         val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -115,8 +162,12 @@ class Library05Test {
             compose.mainClock.advanceTimeBy(500)
             compose.onAllNodes(hasSetTextAction())[0].performTextInput("В дорогу")
             tap("Сохранить")
-            tap("В дорогу")
             compose.mainClock.advanceTimeBy(500)
+            val chip = hasText("В дорогу") and SemanticsMatcher.keyIsDefined(
+                androidx.compose.ui.semantics.SemanticsProperties.Selected)
+            compose.onNode(chip).performClick()
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNode(chip).assertIsSelected()
             compose.runOnIdle {
                 val data = Shelves.read(Site.MANGA)
                 assertEquals(setOf("В дорогу"), data[1].folders)

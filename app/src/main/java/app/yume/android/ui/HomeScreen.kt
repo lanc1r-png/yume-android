@@ -160,6 +160,7 @@ object HomeModel {
         loadingMore = true
         try {
             val r = fetch(session, Sort.VIEWS, popularPage + 1)
+            session.checkCurrent()
             if (r != null) {
                 val known = popular.map { it.id }.toSet()
                 popular = popular + r.items.filter { it.id !in known }
