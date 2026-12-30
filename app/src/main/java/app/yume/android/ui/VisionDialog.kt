@@ -103,7 +103,9 @@ internal fun VisionDialog(page: VisionPage, direction: Boolean, close: () -> Uni
             var image by remember { mutableStateOf<VisionImage?>(null) }
             fun failed() {
                 close()
-                Toast.makeText(ctx,"Фрагмент недоступен. Открыта обычная страница.",Toast.LENGTH_SHORT).show()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Toast.makeText(ctx.applicationContext,"Фрагмент недоступен. Открыта обычная страница.",Toast.LENGTH_SHORT).show()
+                }
             }
             LaunchedEffect(Unit) {
                 try { image=withContext(Dispatchers.IO) { page.decode(ctx) } }

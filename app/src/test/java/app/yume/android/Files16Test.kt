@@ -134,17 +134,29 @@ class Files16Test {
         assertEquals(listOf("2/3","2/12","2/999999999999999999999","10/1"),files.sortedWith(pageOrder))
     }
 
-    @Test fun pdfFromAndroidDocument() = runBlocking {
-        val pdf=android.graphics.pdf.PdfDocument()
+    @Test fun twoPagePdf() = runBlocking {
         val bytes=ByteArrayOutputStream()
-        try {
-            for (i in 1..2) {
-                val page=pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(120,160,i).create())
-                page.canvas.drawColor(if (i==1) red else blue)
-                pdf.finishPage(page)
-            }
-            pdf.writeTo(bytes)
-        } finally { pdf.close() }
+        fun put(s: String) = bytes.write(s.toByteArray())
+        fun fill(rgb: String): String {
+            val commands="$rgb rg 0 0 120 160 re f\n"
+            return "<< /Length ${commands.length} >>\nstream\n${commands}endstream"
+        }
+        val objects=listOf(
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 160] /Resources << >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 160] /Resources << >> /Contents 6 0 R >>",
+            fill("1 0 0"),fill("0 0 1"))
+        put("%PDF-1.4\n")
+        val offsets=objects.mapIndexed { i,obj ->
+            val offset=bytes.size()
+            put("${i+1} 0 obj\n$obj\nendobj\n")
+            offset
+        }
+        val xref=bytes.size()
+        put("xref\n0 7\n0000000000 65535 f \n")
+        offsets.forEach { put(it.toString().padStart(10,'0')+" 00000 n \n") }
+        put("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
         assertEquals(ImportResult(1,0),shelf.ingest(Selection(listOf(pick("comic.pdf",bytes.toByteArray())))))
         val b=shelf.list().single()
         assertEquals(2,b.count)
