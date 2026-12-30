@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -119,8 +120,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
+internal fun readerImageKey(session: Session, url: String) =
+    "reader/" + session.owner + "/" + session.site.key + "/" + url
+
 private fun pageRequest(ctx: Context, session: Session, url: String): ImageRequest.Builder {
-    val key = "reader/" + session.owner + "/" + session.site.key + "/" + url
+    val key = readerImageKey(session,url)
     return ImageRequest.Builder(ctx).data(url).diskCacheKey(key).memoryCacheKey(key)
 }
 
@@ -207,6 +211,10 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
     }
 
     val active = visit
+    val visionPage = pages.getOrNull(shown)?.let { page ->
+        active?.ready?.get(page.id)?.let { url -> VisionPage(session,active.chapter.id,page.id,url) }
+    }
+    var vision by remember(active,shown,visionPage) { mutableStateOf(false) }
     DisposableEffect(active) {
         val lifecycle = (ctx.findActivity() as? androidx.activity.ComponentActivity)?.lifecycle
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -362,10 +370,10 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
                 },
             ) {
                 if (active != null) BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val runAuto = autoOn && !showComments && !showSettings && !showChapters
+                    val runAuto = autoOn && !vision && !showComments && !showSettings && !showChapters
                     val advance = {
                         if (active.complete && (layout.continuous || (runAuto && effAutoNext)) &&
-                            index + 1 < chapters.size && !showComments && !showSettings && !showChapters) go(1)
+                            index + 1 < chapters.size && !vision && !showComments && !showSettings && !showChapters) go(1)
                         else autoOn = false
                     }
                     key(active, vertical, constraints.maxWidth, constraints.maxHeight,
@@ -471,6 +479,8 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
         }
     }
 
+    if (vision && visionPage != null) VisionDialog(visionPage,layout.rtl) { vision=false }
+
     if (showSettings) {
         val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showSettings = false }, sheetState = state) {
@@ -483,6 +493,11 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
                     Text("Глава загружена не полностью")
                     TextButton(onClick = { showSettings = false; reloadTick++ }) { Text("Загрузить главу заново") }
                 }
+                FilledTonalButton(enabled=visionPage != null, onClick={
+                    autoOn=false
+                    showSettings=false
+                    vision=true
+                }) { Text("Reader Vision") }
                 PageActions(session, title, active, shown, jump = { b ->
                     val dest = chapters.indexOfFirst { it.id == b.chapterID }
                     if (dest >= 0) {
