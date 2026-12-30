@@ -162,6 +162,13 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
     var reloadTick by remember { mutableIntStateOf(0) }
     var shown by remember(index) { mutableIntStateOf(0) }
     val session = remember { app.yume.android.data.Sessions.current }
+    ProtectChapter(session, title.id, chapters.getOrNull(index)?.id)
+    suspend fun content(c: Chapter): List<MangaPage> {
+        val local = DownloadManager.local(session, title.id, c.id, route.localOnly)
+        if (local != null) return local.pages
+        val slug = requireNotNull(title.slugUrl) { "Нет адреса тайтла" }
+        return loadPages(slug, c, session)
+    }
     val layoutKey = "reader.layout." + session.site.key + "." + title.id
     var layout by remember { mutableStateOf(LayoutPrefs.read(layoutKey)) }
     var locked by remember { mutableStateOf(false) }
@@ -230,8 +237,7 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
         visit = null
         try {
             val ch = requireNotNull(chapters.getOrNull(index)) { "Глава не найдена" }
-            val slug = requireNotNull(title.slugUrl) { "Нет адреса тайтла" }
-            val result = loadPages(slug, ch, session)
+            val result = content(ch)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             session.checkCurrent()
             if (result.isEmpty()) kotlin.error("У главы нет страниц или она недоступна.")
@@ -247,6 +253,9 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
             restart = false
             shown = loaded.start
             visit = loaded
+            if (!route.localOnly && Prefs.offPrefetch) {
+                DownloadManager.enqueue(title, chapters, chapters.drop(index + 1).take(3), automatic = true)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -262,9 +271,8 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
         if (!nearEnd || active == null || !(layout.continuous || (autoOn && effAutoNext))) return@LaunchedEffect
         val next = chapters.getOrNull(index + 1) ?: return@LaunchedEffect
         if (incoming?.chapter == next) return@LaunchedEffect
-        val slug = title.slugUrl ?: return@LaunchedEffect
         try {
-            val result = kotlinx.coroutines.withContext(session) { loadPages(slug, next, session) }
+            val result = kotlinx.coroutines.withContext(session) { content(next) }
             session.checkCurrent()
             if (result.isEmpty()) return@LaunchedEffect
             val anchor = ReaderEngine.load(session, title.id, next.id)

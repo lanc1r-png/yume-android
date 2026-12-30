@@ -58,9 +58,9 @@ sealed class Route {
     val uid: Int = Nav.nextId()
 
     class Detail(val title: Title, val resumeId: Int? = null) : Route()
-    class Reader(val title: Title, val chapters: List<Chapter>, val start: Int) : Route()
+    class Reader(val title: Title, val chapters: List<Chapter>, val start: Int, val localOnly: Boolean = false) : Route()
     class Player(val title: Title, val episodes: List<EpisodeShort>, val start: Int) : Route()
-    class Novel(val title: Title, val chapters: List<Chapter>, val start: Int) : Route()
+    class Novel(val title: Title, val chapters: List<Chapter>, val start: Int, val localOnly: Boolean = false) : Route()
     class Login : Route()
     class Friends : Route()
     class Offline : Route()

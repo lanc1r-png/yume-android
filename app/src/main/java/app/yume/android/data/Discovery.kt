@@ -178,7 +178,7 @@ internal object LibrarySearch {
             fun include(t: Title) { titles.putIfAbsent(t.id, t) }
             FavoritesStore.forSite(site).items.forEach(::include)
             HistoryStore.forSite(site).items.forEach { include(it.title) }
-            if (site == Site.RANOBE) OfflineStore.entries.values.forEach { include(it.novel) }
+            DownloadManager.visible.filter { it.key.site == site && it.phase == Phase.READY }.forEach { include(it.book.title) }
             val prefix = "search.annotation." + site.key + "."
             for ((k, v) in all) if (k.startsWith(prefix) && v is String) runCatching {
                 val obj = JSONObject(v)

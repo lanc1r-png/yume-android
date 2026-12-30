@@ -1,106 +1,111 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package app.yume.android.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.yume.android.Nav
+import app.yume.android.Prefs
 import app.yume.android.Route
-import app.yume.android.data.DownloadManager
-import app.yume.android.data.OfflineEntry
-import app.yume.android.data.OfflineStore
+import app.yume.android.data.*
 
-private fun fmt(b: Long): String = when {
-    b >= 1024L * 1024 * 1024 -> "%.1f ГБ".format(b / (1024.0 * 1024 * 1024))
-    b >= 1024L * 1024 -> "%.1f МБ".format(b / (1024.0 * 1024))
-    else -> "%.0f КБ".format(b / 1024.0)
+@Composable
+internal fun ProtectChapter(session: Session, title: Int, chapter: Int?) {
+    if (session.owner == "pending" || chapter == null || chapter <= 0 || title <= 0 || !session.site.isBook) return
+    val key = DownloadKey(session.owner, session.site, title, chapter)
+    DisposableEffect(session, key) {
+        DownloadManager.protect(key, true)
+        onDispose { DownloadManager.protect(key, false) }
+    }
 }
 
-/** Всё, что скачано для чтения без сети. */
+private fun selectDownload(d: Download, read: Boolean) {
+    val k = d.key
+    if (d !in DownloadManager.visible) return
+    val switch = Sessions.current.site != k.site
+    if (switch) Prefs.selectPlatform(k.site.key)
+    if (!k.matches(Sessions.current)) return
+    if (switch) Nav.push(Route.Offline())
+    if (read) Parts.local(d.book.title, k.chapter)?.let { Nav.push(it) }
+    else DownloadManager.find(k.title, k.chapter)?.let { DownloadManager.resume(it) }
+}
+
 @Composable
 fun OfflineLibraryScreen(onClose: () -> Unit) {
-    val list = OfflineStore.entries.values.sortedByDescending { it.updated }
-    var confirm by remember { mutableStateOf<OfflineEntry?>(null) }
-    var confirmAll by remember { mutableStateOf(false) }
+    val list = DownloadManager.visible
+    var trip by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<List<Download>>(emptyList()) }
+    val shown = if (trip) list.filter { it.pinned } else list
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        OneHeader(
-            "Скачанное", onClose,
-            subtitle = "${OfflineStore.totalChapters()} гл. · ${fmt(OfflineStore.totalBytes())}",
-        ) {
-            if (list.isNotEmpty()) TextButton(onClick = { confirmAll = true }) { Text("Удалить всё") }
+        OneHeader("Скачанные", onClose, subtitle = "Готово ${list.count { it.phase == Phase.READY }} из ${list.size} · ${DownloadManager.sizeText()}") {
+            TextButton({ confirm = shown.filter { DownloadManager.canRemove(it) } },
+                enabled = shown.any { DownloadManager.canRemove(it) }) { Text("Очистить") }
         }
-        if (DownloadManager.pending.isNotEmpty()) {
-            Text(
-                "Загружается: ${DownloadManager.status.ifEmpty { "…" }} · в очереди ${DownloadManager.pending.size}",
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-            )
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilterChip(!trip, { trip = false }, { Text("Все") })
+            FilterChip(trip, { trip = true }, { Text("В дорогу") })
         }
-        if (list.isEmpty()) CenterMessage("Пока ничего не скачано.\nНа странице ранобэ нажмите «Скачать ⬇».")
-        LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(list, key = { it.novel.id }) { e ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-                        .clickable { Nav.push(Route.Detail(e.novel)) }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RemoteImage(e.novel.imageUrl, Modifier.width(56.dp).height(84.dp).clip(RoundedCornerShape(12.dp)))
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(e.novel.displayTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${e.files.size} гл. · ${fmt(e.bytes)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (Prefs.offWifi) Text("Загрузка только по безлимитному Wi-Fi", Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodySmall)
+        if (shown.isEmpty()) CenterMessage(if (trip) "Закрепите главы, чтобы взять их в дорогу." else "Выберите главы для скачивания в карточке книги.")
+        LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((_, group) in shown.groupBy { it.key.site to it.key.title }) {
+                val first = group.first()
+                val book = first.book.title
+                val site = first.key.site
+                val order = first.book.chapters.mapIndexed { i, ch -> ch.id to i }.toMap()
+                val entries = group.sortedBy { order[it.key.chapter] ?: Int.MAX_VALUE }
+                item {
+                    Text(book.displayTitle, style = MaterialTheme.typography.titleLarge)
+                    Text(site.title, style = MaterialTheme.typography.bodyMedium)
+                    val ready = entries.filter { it.phase == Phase.READY }
+                    val saved = Parts.saved(site, book)
+                    val resume = ready.firstOrNull { it.key.chapter == saved } ?: ready.firstOrNull()
+                    if (resume != null) Button({ selectDownload(resume, true) }) { Text("Продолжить") }
+                    if (site != Sessions.current.site) TextButton({ Prefs.selectPlatform(site.key); Nav.push(Route.Offline()) }) {
+                        Text("Переключиться для загрузки")
                     }
-                    TextButton(onClick = { confirm = e }) { Text("Удалить") }
+                }
+                items(entries, key = { it.key.id }) { d ->
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text("Том ${d.chapter.volume} · ${d.chapter.title}", style = MaterialTheme.typography.titleMedium)
+                            Text(d.phase.label + " · %.1f МБ".format(d.bytes / 1048576.0))
+                            if (d.note.isNotBlank()) Text(d.note, color = MaterialTheme.colorScheme.primary)
+                            Row {
+                                when (d.phase) {
+                                    Phase.READY -> TextButton({ selectDownload(d, true) }) { Text("Открыть") }
+                                    Phase.RUNNING, Phase.QUEUED -> TextButton({ DownloadManager.pause(d) }) { Text("Пауза") }
+                                    Phase.CHECKING -> Unit
+                                    else -> TextButton({ selectDownload(d, false) }) {
+                                        Text(when (d.phase) {
+                                            Phase.PARTIAL -> "Ремонт"
+                                            Phase.PAUSED -> "Возобновить"
+                                            else -> "Повторить"
+                                        })
+                                    }
+                                }
+                                TextButton({ DownloadManager.pin(d) }, enabled = d.phase != Phase.CHECKING) {
+                                    Text(if (d.pinned) "Открепить" else "Закрепить")
+                                }
+                            }
+                            Row {
+                                if (d.phase == Phase.READY) TextButton({ DownloadManager.check(d) }) { Text("Проверить") }
+                                TextButton({ confirm = listOf(d) }, enabled = DownloadManager.canRemove(d)) { Text("Удалить") }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    confirm?.let { e ->
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text("Удалить загрузки «${e.novel.displayTitle}»?") },
-            text = { Text("Будет освобождено ${fmt(e.bytes)}.") },
-            confirmButton = { TextButton(onClick = { OfflineStore.remove(e.novel.id); confirm = null }) { Text("Удалить") } },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Отмена") } },
-        )
-    }
-    if (confirmAll) {
-        AlertDialog(
-            onDismissRequest = { confirmAll = false },
-            title = { Text("Удалить все загрузки?") },
-            confirmButton = { TextButton(onClick = { OfflineStore.removeAll(); confirmAll = false }) { Text("Удалить") } },
-            dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Отмена") } },
-        )
-    }
+    if (confirm.isNotEmpty()) AlertDialog(onDismissRequest = { confirm = emptyList() },
+        title = { Text("Удалить выбранные главы (${confirm.size})?") },
+        text = { Text("Открытые и закреплённые главы останутся на устройстве.") },
+        confirmButton = { TextButton({ confirm.forEach { DownloadManager.remove(it) }; confirm = emptyList() }) { Text("Удалить") } },
+        dismissButton = { TextButton({ confirm = emptyList() }) { Text("Отмена") } })
 }

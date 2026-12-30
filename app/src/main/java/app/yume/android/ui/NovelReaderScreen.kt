@@ -275,6 +275,8 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
     val systemDark = isSystemInDarkTheme()
 
     var index by remember { mutableIntStateOf(route.start.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))) }
+    val readerSession = remember { app.yume.android.data.Sessions.current }
+    ProtectChapter(readerSession, title.id, chapters.getOrNull(index)?.id)
     var blocks by remember { mutableStateOf<List<Block>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -315,29 +317,21 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
         blocks = emptyList()
         pages = emptyList()
         pagesFor = -1
-        ReadStore.mark(title.readKey, ch.id)
-        app.yume.android.data.SiteSync.view(title.id, ch.id)
-        HistoryStore.recordChapter(title, ch.id, ch.title)
-        val local = withContext(Dispatchers.IO) { OfflineStore.blocks(title.id, ch.id) }
-        if (local != null) {
-            blocks = local
-            loading = false
-            return@LaunchedEffect
-        }
-        val slug = title.slugUrl
-        if (slug == null) {
-            error = "У тайтла нет адреса"
-            loading = false
-            return@LaunchedEffect
-        }
         try {
-            val raw = Api.chapterRaw(slug, ch)
-            val parsed = withContext(Dispatchers.Default) { ReaderParser.parseRaw(raw) }
+            val local = DownloadManager.local(readerSession, title.id, ch.id, route.localOnly)
+            val parsed = local?.blocks ?: run {
+                val slug = requireNotNull(title.slugUrl) { "У тайтла нет адреса" }
+                val raw = Api.chapterRaw(slug, ch)
+                withContext(Dispatchers.Default) { ReaderParser.parseRaw(raw) }
+            }
+            readerSession.checkCurrent()
+            require(parsed.isNotEmpty()) { "Текст главы пуст или недоступен." }
             blocks = parsed
-            if (parsed.isEmpty()) {
-                error = "Текст главы пуст или недоступен."
-            } else if (Prefs.offPrefetch && index + 1 < chapters.size) {
-                DownloadManager.enqueue(title, chapters, chapters.subList(index + 1, minOf(index + 4, chapters.size)))
+            ReadStore.mark(title.readKey, ch.id)
+            if (local == null) app.yume.android.data.SiteSync.view(title.id, ch.id)
+            HistoryStore.recordChapter(title, ch.id, ch.title)
+            if (!route.localOnly && Prefs.offPrefetch) {
+                DownloadManager.enqueue(title, chapters, chapters.drop(index + 1).take(3), automatic = true)
             }
         } catch (e: CancellationException) {
             throw e
@@ -683,8 +677,8 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                     }
                 }
                 chapters.getOrNull(index)?.let { cur ->
-                    if (OfflineStore.isDownloaded(title.id, cur.id)) {
-                        TextButton(onClick = { OfflineStore.remove(title.id, cur.id) }) { Text("Удалить загрузку главы") }
+                    if (DownloadManager.find(title.id, cur.id)?.phase == app.yume.android.data.Phase.READY) {
+                        Text("Глава на устройстве · удаление в «Скачанных» после закрытия")
                     } else {
                         TextButton(onClick = { DownloadManager.enqueue(title, chapters, listOf(cur)) }) { Text("Скачать главу") }
                     }
@@ -815,21 +809,21 @@ private fun ScrollBody(
 /** Кнопка скачивания главы в списке глав. */
 @Composable
 fun ChapterDownloadButton(title: Title, chapter: Chapter, all: List<Chapter>) {
-    val saved = OfflineStore.isDownloaded(title.id, chapter.id)
-    val queued = chapter.id in DownloadManager.pending
-    val failed = DownloadManager.failed.containsKey(chapter.id)
-    val label = when {
-        saved -> "✓"
-        queued -> if (DownloadManager.current == chapter.id) "…" else "⏳"
-        failed -> "!"
-        else -> "⬇"
+    val job = DownloadManager.find(title.id, chapter.id)
+    val label = when (job?.phase) {
+        app.yume.android.data.Phase.READY -> "✓"
+        app.yume.android.data.Phase.PAUSED -> "▶"
+        app.yume.android.data.Phase.CHECKING -> "…"
+        app.yume.android.data.Phase.QUEUED, app.yume.android.data.Phase.RUNNING -> "Ⅱ"
+        null -> "⬇"
+        else -> "!"
     }
     TextButton(onClick = {
-        if (queued) DownloadManager.cancel(chapter.id)
-        else if (!saved) DownloadManager.enqueue(title, all, listOf(chapter))
+        if (job == null) DownloadManager.enqueue(title, all, listOf(chapter))
+        else if (job.active) DownloadManager.pause(job)
+        else if (job.phase != app.yume.android.data.Phase.READY) DownloadManager.resume(job)
     }) { Text(label) }
 }
-
 
 /** Закладки, выделения и заметки к этому тайтлу. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)

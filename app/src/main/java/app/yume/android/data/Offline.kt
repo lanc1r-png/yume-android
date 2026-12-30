@@ -36,7 +36,7 @@ sealed class Block {
 object ReaderParser {
     private const val SITE = "https://ranobelib.me"
 
-    fun parse(content: Any?, attachments: JSONArray?): List<Block> {
+    fun parse(content: Any?, attachments: JSONArray?, strict: Boolean = false): List<Block> {
         val att = attachments.objects()
         fun attachmentUrl(key: String?): String? {
             if (key == null) return null
@@ -48,14 +48,15 @@ object ReaderParser {
 
         val out = ArrayList<Block>()
         when (val c = J.clean(content)) {
-            is JSONObject -> node(c, out, ::attachmentUrl)
-            is JSONArray -> for (o in c.objects()) node(o, out, ::attachmentUrl)
+            is JSONObject -> node(c, out, ::attachmentUrl, strict)
+            is JSONArray -> for (o in c.objects()) node(o, out, ::attachmentUrl, strict)
             is String -> {
                 val t = c.trim()
                 if (t.startsWith("{")) {
                     try {
-                        node(JSONObject(t), out, ::attachmentUrl)
+                        node(JSONObject(t), out, ::attachmentUrl, strict)
                     } catch (e: Exception) {
+                        if (strict) throw e
                         html(t, out)
                     }
                 } else {
@@ -101,12 +102,20 @@ object ReaderParser {
         return acc.joinToString("") { it.text }.trim()
     }
 
-    private fun node(n: JSONObject, out: MutableList<Block>, resolve: (String?) -> String?) {
+    private fun node(n: JSONObject, out: MutableList<Block>, resolve: (String?) -> String?, strict: Boolean) {
         when (n.optString("type")) {
-            "doc" -> n.optJSONArray("content").objects().forEach { node(it, out, resolve) }
+            "doc" -> n.optJSONArray("content").objects().forEach { node(it, out, resolve, strict) }
             "paragraph" -> {
                 val acc = ArrayList<Run>()
-                runs(n, acc)
+                if (n.optJSONArray("content").objects().any { it.optString("type") == "image" }) {
+                    for (child in n.optJSONArray("content").objects()) {
+                        if (child.optString("type") == "image") {
+                            if (acc.isNotEmpty()) out.add(Block.Para(acc.toList()))
+                            acc.clear()
+                            node(child, out, resolve, strict)
+                        } else runs(child, acc)
+                    }
+                } else runs(n, acc)
                 if (acc.any { it.text.isNotBlank() }) out.add(Block.Para(acc))
             }
             "heading" -> plain(n).takeIf { it.isNotEmpty() }?.let { out.add(Block.Heading(it)) }
@@ -120,7 +129,9 @@ object ReaderParser {
                     for (i in 0 until imgs.length()) {
                         val o = imgs.opt(i)
                         val key = if (o is JSONObject) J.s(o.opt("image")) else J.s(o)
-                        resolve(key)?.let {
+                        val resolved = resolve(key)
+                        if (strict && resolved == null && imgs.length() > 1) throw PartialDownload()
+                        resolved?.let {
                             out.add(Block.Image(it))
                             added = true
                         }
@@ -128,17 +139,18 @@ object ReaderParser {
                 }
                 if (!added) {
                     val src = J.str(attrs?.opt("src")) ?: J.str(attrs?.opt("url"))
-                    if (src != null) out.add(Block.Image(abs(src)))
+                    if (src != null) out.add(Block.Image(abs(src))) else if (strict) throw PartialDownload()
                 }
             }
-            else -> n.optJSONArray("content").objects().forEach { node(it, out, resolve) }
+            else -> n.optJSONArray("content").objects().forEach { node(it, out, resolve, strict) }
         }
     }
 
     private fun html(src: String, out: MutableList<Block>) {
         val parts = Regex("(?is)<img[^>]*src=[\"']([^\"']+)[\"'][^>]*>|<p[^>]*>(.*?)</p>|<h[1-6][^>]*>(.*?)</h[1-6]>|<hr\\s*/?>")
         var any = false
-        for (m in parts.findAll(src)) {
+        val source = Regex("(?i)<img[^>]*>").replace(src) { "</p>" + it.value + "<p>" }
+        for (m in parts.findAll(source)) {
             any = true
             val img = m.groups[1]?.value
             val para = m.groups[2]?.value
@@ -160,10 +172,16 @@ object ReaderParser {
         }
     }
 
-    fun parseRaw(raw: String): List<Block> {
+    fun parseRaw(raw: String, strict: Boolean = false): List<Block> {
         val root = J.parse(raw) as? JSONObject ?: return emptyList()
         val d = root.optJSONObject("data") ?: return emptyList()
-        return parse(d.opt("content"), d.optJSONArray("attachments"))
+        val blocks = parse(d.opt("content"), d.optJSONArray("attachments"), strict)
+        if (strict) {
+            val html = d.opt("content") as? String
+            if (html != null && !html.trimStart().startsWith("{") &&
+                Regex("(?i)<img\\b").findAll(html).count() > blocks.count { it is Block.Image }) throw PartialDownload()
+        }
+        return blocks
     }
 }
 
@@ -248,49 +266,11 @@ object OfflineStore {
 
     fun isDownloaded(novel: Int, chapter: Int): Boolean = entries[novel]?.files?.containsKey(chapter) == true
 
-    fun totalChapters(): Int = entries.values.sumOf { it.files.size }
+    fun totalChapters(): Int = DownloadManager.visible.count { it.phase == Phase.READY }
 
-    fun totalBytes(): Long = entries.values.sumOf { it.bytes }
+    fun totalBytes(): Long = DownloadManager.visible.sumOf { it.bytes }
 
-    /** Удаляет самые старые уже прочитанные главы, пока не уложимся в лимит. Возвращает, получилось ли. */
-    fun purgeRead(limitBytes: Long): Boolean {
-        for (e in entries.values.sortedBy { it.updated }) {
-            val read = ReadStore.read[e.novel.id.toString()].orEmpty().toSet()
-            for (cid in e.files.keys.toList()) {
-                if (totalBytes() <= limitBytes) return true
-                if (cid in read) remove(e.novel.id, cid)
-            }
-        }
-        return totalBytes() <= limitBytes
-    }
-
-    fun sizeText(): String {
-        val b = entries.values.sumOf { it.bytes }.toDouble()
-        return when {
-            b >= 1024 * 1024 * 1024 -> "%.1f ГБ".format(b / (1024 * 1024 * 1024))
-            b >= 1024 * 1024 -> "%.1f МБ".format(b / (1024 * 1024))
-            else -> "%.0f КБ".format(b / 1024)
-        }
-    }
-
-    fun savedChapters(novel: Int): List<Chapter> {
-        val e = entries[novel] ?: return emptyList()
-        return e.chapters.filter { e.files.containsKey(it.id) }
-    }
-
-    fun refresh(novel: Title, chapters: List<Chapter>) {
-        val e = entries[novel.id] ?: return
-        entries[novel.id] = e.copy(novel = novel, chapters = chapters)
-        persist()
-    }
-
-    fun record(novel: Title, chapters: List<Chapter>, chapter: Chapter, raw: String, extraBytes: Long) {
-        chapterFile(novel.id, chapter.id).writeText(raw)
-        val old = entries[novel.id]
-        val files = (old?.files ?: emptyMap()) + (chapter.id to (raw.toByteArray().size + extraBytes))
-        entries[novel.id] = OfflineEntry(novel, chapters.ifEmpty { old?.chapters ?: emptyList() }, files, System.currentTimeMillis())
-        persist()
-    }
+    fun sizeText() = DownloadManager.sizeText()
 
     fun remove(novel: Int, chapter: Int) {
         val e = entries[novel] ?: return
@@ -311,23 +291,19 @@ object OfflineStore {
         persist()
     }
 
-    fun removeAll() {
-        for (id in entries.keys.toList()) folder(id).deleteRecursively()
-        entries.clear()
-        persist()
-    }
+    fun removeAll() = DownloadManager.clearVisible()
 
     /** Глава с телефона: картинки подменяются локальными файлами. */
     fun blocks(novel: Int, chapter: Int): List<Block>? {
         if (!isDownloaded(novel, chapter)) return null
         val f = chapterFile(novel, chapter)
         if (!f.exists()) return null
-        val parsed = ReaderParser.parseRaw(f.readText())
+        val parsed = ReaderParser.parseRaw(f.readText(), strict = true)
         if (parsed.isEmpty()) return null
         return parsed.map { b ->
             if (b is Block.Image) {
                 val img = imageFile(novel, chapter, b.url)
-                if (img.exists()) Block.Image(Uri.fromFile(img).toString()) else b
+                if (img.exists() && OfflineFiles.decodes(img)) Block.Image(Uri.fromFile(img).toString()) else return null
             } else {
                 b
             }
@@ -335,187 +311,4 @@ object OfflineStore {
     }
 
     fun coverUrl(novel: Int): String? = coverFile(novel).takeIf { it.exists() }?.let { Uri.fromFile(it).toString() }
-}
-
-/** Очередь загрузок глав (по одной, с повторами при 429 и 5xx). */
-object DownloadManager {
-    private var appContext: Context? = null
-
-    val pending = mutableStateListOf<Int>()
-    var current by mutableStateOf<Int?>(null)
-        private set
-    val failed = mutableStateMapOf<Int, String>()
-    var status by mutableStateOf("")
-        private set
-
-    private class Job2(val novel: Title, val all: List<Chapter>, val chapter: Chapter)
-
-    private val jobs = ArrayList<Job2>()
-    private var worker: Job? = null
-
-    fun init(ctx: Context) {
-        appContext = ctx.applicationContext
-        // Если систему убила приложение посреди загрузки, «зависшее» уведомление убираем.
-        try {
-            (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(NOTE_ID)
-        } catch (e: Exception) {
-        }
-    }
-
-    fun reset() {
-        worker?.cancel()
-        worker = null
-        synchronized(jobs) { jobs.clear() }
-        pending.clear()
-        failed.clear()
-        current = null
-        status = ""
-    }
-
-    fun enqueue(novel: Title, all: List<Chapter>, targets: List<Chapter>) {
-        synchronized(jobs) {
-            for (c in targets) {
-                if (OfflineStore.isDownloaded(novel.id, c.id) || c.id in pending) continue
-                jobs.add(Job2(novel, all, c))
-                pending.add(c.id)
-                failed.remove(c.id)
-            }
-        }
-        if (worker?.isActive != true) worker = Sessions.current.background.launch { run() }
-    }
-
-    fun cancel(chapterId: Int) {
-        synchronized(jobs) {
-            jobs.removeAll { it.chapter.id == chapterId }
-        }
-        pending.remove(chapterId)
-    }
-
-    private fun metered(): Boolean {
-        val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        return try { cm.isActiveNetworkMetered } catch (_: Exception) { false }
-    }
-
-    private const val CHANNEL = "downloads"
-    private const val NOTE_ID = 7001
-    private var total = 0
-    private var done = 0
-
-    private fun notify(text: String, progress: Boolean, finished: Boolean = false) {
-        val c = appContext ?: return
-        try {
-            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            if (android.os.Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
-                nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, "Загрузки", android.app.NotificationManager.IMPORTANCE_LOW))
-            }
-            val n = androidx.core.app.NotificationCompat.Builder(c, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("Yume: загрузка глав")
-                .setContentText(text)
-                .setOnlyAlertOnce(true)
-                .setOngoing(progress)
-                .setAutoCancel(finished)
-                .apply { if (progress && total > 0) setProgress(total, done, false) }
-                .build()
-            nm.notify(NOTE_ID, n)
-        } catch (e: Exception) {
-            // нет разрешения на уведомления — загрузка идёт и без них
-        }
-    }
-
-    private suspend fun run() {
-        total = synchronized(jobs) { jobs.size }
-        done = 0
-        while (true) {
-            val job = synchronized(jobs) { if (jobs.isEmpty()) null else jobs.removeAt(0) } ?: break
-            total = maxOf(total, done + synchronized(jobs) { jobs.size } + 1)
-            notify("${done + 1} из $total: ${job.chapter.title}", true)
-            current = job.chapter.id
-            if (Prefs.offWifi) {
-                while (metered()) {
-                    status = "Ждём Wi‑Fi…"
-                    delay(3000)
-                }
-            }
-            status = job.chapter.title
-            try {
-                if (Prefs.offLimit > 0) {
-                    val limit = Prefs.offLimit * 1024L * 1024L * 1024L
-                    if (OfflineStore.totalBytes() >= limit) {
-                        val ok = Prefs.offOverflow == "purge" && withContext(Dispatchers.Main) { OfflineStore.purgeRead(limit - 50L * 1024 * 1024) }
-                        if (!ok) throw ApiException(0, "Достигнут лимит места (${Prefs.offLimit} ГБ)")
-                    }
-                }
-                download(job)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                kotlin.coroutines.coroutineContext[Session]?.checkCurrent()
-                failed[job.chapter.id] = e.message ?: "Ошибка загрузки"
-            }
-            pending.remove(job.chapter.id)
-            done++
-            delay(350)
-        }
-        current = null
-        status = ""
-        val bad = failed.size
-        notify(if (bad > 0) "Готово: $done, с ошибкой: $bad" else "Готово: загружено глав — $done", false, true)
-    }
-
-    private suspend fun download(job: Job2) {
-        val slug = job.novel.slugUrl ?: throw ApiException(0, "У тайтла нет адреса")
-        val session = kotlin.coroutines.coroutineContext[Session] ?: return
-        val c = job.chapter
-        var raw: String? = null
-        var last: Exception = ApiException(0, "Не удалось загрузить главу")
-        for (attempt in 0 until 3) {
-            try {
-                raw = Api.chapterRaw(slug, c)
-                break
-            } catch (e: ApiException) {
-                last = e
-                if (e.code >= 500) delay(3000L * (attempt + 1)) else throw e
-            }
-        }
-        val text = raw ?: throw last
-        val blocks = ReaderParser.parseRaw(text)
-        if (blocks.isEmpty()) throw ApiException(0, "Текст главы пуст или недоступен")
-        val urls = blocks.filterIsInstance<Block.Image>().map { it.url }.distinct()
-        var bytes = 0L
-        val images = withContext(Dispatchers.Main) {
-            session.checkCurrent()
-            urls.associateWith { OfflineStore.imageFile(job.novel.id, c.id, it) } to OfflineStore.coverFile(job.novel.id)
-        }
-        for ((u, file) in images.first) bytes += fetchImage(u, file)
-        val cover = job.novel.imageUrl
-        if (cover != null && !images.second.exists()) fetchImage(cover, images.second)
-        withContext(Dispatchers.Main) { session.checkCurrent(); OfflineStore.record(job.novel, job.all, c, text, bytes) }
-    }
-
-    private suspend fun fetchImage(url: String, file: File): Long = withContext(Dispatchers.IO) {
-        if (file.exists() && file.length() > 0) return@withContext file.length()
-        for (attempt in 0 until 3) {
-            try {
-                val req = Request.Builder().url(url).header("Referer", Site.RANOBE.referer).header("User-Agent", Api.UA).build()
-                Api.httpClient.newCall(req).execute().use { r ->
-                    val data = r.body?.bytes()
-                    if (r.isSuccessful && data != null && data.isNotEmpty()) {
-                        // сначала во временный файл: обрыв посреди записи не оставит «готовую» обрезанную картинку
-                        val tmp = File(file.parentFile, file.name + ".tmp")
-                        tmp.writeBytes(data)
-                        if (!tmp.renameTo(file)) {
-                            file.writeBytes(data)
-                            tmp.delete()
-                        }
-                        return@withContext data.size.toLong()
-                    }
-                }
-            } catch (e: java.io.IOException) {
-                // повторим
-            }
-            delay(600L * (attempt + 1))
-        }
-        0L
-    }
 }

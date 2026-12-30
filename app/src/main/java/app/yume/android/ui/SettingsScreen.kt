@@ -338,8 +338,8 @@ fun SettingsScreen() {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            SwitchRow("Скачивать только по Wi‑Fi", Prefs.offWifi) { Prefs.updateOffWifi(it) }
-            SwitchRow("Докачивать 3 следующие главы при чтении", Prefs.offPrefetch) { Prefs.updateOffPrefetch(it) }
+            SwitchRow("Скачивать только по Wi‑Fi", Prefs.offWifi) { Prefs.updateOffWifi(it); app.yume.android.data.DownloadManager.settingsChanged() }
+            SwitchRow("Докачивать 3 следующие главы при чтении", Prefs.offPrefetch) { Prefs.updateOffPrefetch(it); app.yume.android.data.DownloadManager.settingsChanged() }
             if (OfflineStore.totalChapters() > 0) {
                 OutlinedButton(onClick = { confirm = "offline" }) { Text("Удалить все загрузки") }
             }
@@ -464,7 +464,7 @@ fun SettingsScreen() {
                 Text(
                     when (what) {
                         "history" -> "Очистить историю?"
-                        "offline" -> "Удалить все скачанные главы?"
+                        "offline" -> "Удалить доступные загрузки? Открытые, закреплённые и активные главы останутся."
                         "fav" -> "Очистить избранное?"
                         "signout" -> "Выйти из аккаунта?"
                         else -> "Сбросить отметки?"

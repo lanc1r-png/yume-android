@@ -216,7 +216,7 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                     }
                 }
             }
-            if (!ready && site.isRanobe && saved != null && app.yume.android.data.OfflineStore.isDownloaded(t.id, saved)) {
+            if (!ready && site.isBook && saved != null && Parts.local(t, saved) != null) {
                 item { ResumeAction(app.yume.android.data.SearchHit(site, t)) }
             }
             if (ready) {
@@ -358,7 +358,7 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (site.isAnime) "Серии" else "Главы", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (site.isRanobe && chapters.isNotEmpty()) {
+                    if (site.isBook && chapters.isNotEmpty()) {
                         var bulk by remember { mutableStateOf(false) }
                         val askPerm = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
                         Box {
@@ -370,6 +370,16 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                                     bulk = false
                                     if (android.os.Build.VERSION.SDK_INT >= 33) askPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                     DownloadManager.enqueue(t, chapters, list)
+                                }
+                                val trip = chapters.filter { it.id !in readIds }.take(10)
+                                if (trip.isNotEmpty()) {
+                                    val mb = DownloadManager.estimate(site) * trip.size / 1048576
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("В дорогу · " + trip.size + " гл. · ≈ " + mb + " МБ · закрепить") },
+                                        onClick = {
+                                            bulk = false
+                                            DownloadManager.enqueue(t, chapters, trip, travel = true)
+                                        })
                                 }
                                 androidx.compose.material3.DropdownMenuItem(text = { Text("Следующие 10 непрочитанных") }, onClick = { go(chapters.drop(from).take(10)) })
                                 androidx.compose.material3.DropdownMenuItem(text = { Text("Следующие 50 непрочитанных") }, onClick = { go(chapters.drop(from).take(50)) })
@@ -490,7 +500,7 @@ private fun ChapterRow(t: Title, c: Chapter, all: List<Chapter>, site: Site, onC
                     Text("Прочитано", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (site.isRanobe) ChapterDownloadButton(t, c, all)
+            if (site.isBook) ChapterDownloadButton(t, c, all)
             if (isRead) {
                 Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.outline)
             }

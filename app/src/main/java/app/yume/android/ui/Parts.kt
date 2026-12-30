@@ -37,9 +37,17 @@ internal object Parts {
     }
 
     fun local(title: Title, target: Int): Route? {
-        val entry = OfflineStore.entries[title.id] ?: return null
-        val range = ShellPolicy.contiguous(entry.chapters.map { it.id }, entry.files.keys, target) ?: return null
-        return route(Site.RANOBE, title, entry.chapters.slice(range), emptyList(), target)
+        val site = Sessions.current.site
+        val entry = DownloadManager.find(title.id, target) ?: return null
+        val saved = DownloadManager.visible.filter {
+            it.key.site == site && it.key.title == title.id && it.phase in setOf(Phase.READY, Phase.CHECKING)
+        }.map { it.chapter.id }.toSet()
+        val all = entry.book.chapters
+        val range = ShellPolicy.contiguous(all.map { it.id }, saved, target) ?: return null
+        val chapters = all.slice(range)
+        val start = chapters.indexOfFirst { it.id == target }
+        return if (site.isRanobe) Route.Novel(entry.book.title, chapters, start, true)
+            else Route.Reader(entry.book.title, chapters, start, true)
     }
 
     fun open(hit: SearchHit, resume: Boolean) {
@@ -52,7 +60,7 @@ internal object Parts {
             CatalogModel.mode = scope
         }
         val target = if (resume) saved(hit.site, hit.title) else null
-        if (target != null && hit.site.isRanobe) {
+        if (target != null && hit.site.isBook) {
             local(hit.title, target)?.let { Nav.push(it); return }
         }
         Nav.push(Route.Detail(hit.title, target))

@@ -105,6 +105,16 @@ internal fun rememberOriginalExport(session: Session): (String) -> Unit {
             val message = try {
                 withContext(Dispatchers.IO) {
                     session.checkCurrent()
+                    if (url.startsWith("file:")) {
+                        val source = java.io.File(requireNotNull(android.net.Uri.parse(url).path))
+                        require(source.canonicalPath.startsWith(java.io.File(ctx.filesDir, "Offline08/" + session.owner + "/" + session.site.key).canonicalPath + "/"))
+                        source.inputStream().use { input ->
+                            requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                                require(input.copyTo(out) == source.length())
+                            }
+                        }
+                        return@withContext
+                    }
                     val req = Request.Builder().url(url).header("Referer", session.site.referer)
                         .header("User-Agent", Api.UA).build()
                     Api.httpClient.newCall(req).execute().use { response ->

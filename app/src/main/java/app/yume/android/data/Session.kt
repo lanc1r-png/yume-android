@@ -62,6 +62,7 @@ object Sessions {
         ProfileLook.init(KV.context)
         FolderStyles.load()
         OfflineStore.init(KV.context)
+        DownloadManager.init(KV.context)
         generation++
     }
 }
