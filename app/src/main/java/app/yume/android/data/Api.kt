@@ -536,12 +536,16 @@ object Api {
         return base + (if (path.startsWith("/")) path else "/$path")
     }
 
-    suspend fun pages(slug: String, ch: Chapter, session: Session): List<MangaPage> {
+    suspend fun pages(slug: String, ch: Chapter, session: Session): List<MangaPage> =
+        chapterPages(slug, ch, session, null)
+
+    internal suspend fun chapterPages(slug: String, ch: Chapter, session: Session, expectedTitle: Int?): List<MangaPage> {
         require(session.site.isManga)
         val root = rawRoot(chapterPath(slug), chapterQuery(ch), session)
         val d = root.optJSONObject("data") ?: throw ApiException(0, "Глава недоступна")
         require(Discovery.accepts(session.site, root) && Discovery.accepts(session.site, d))
         if (d.has("id")) require(J.int(d.opt("id")) == ch.id) { "Сайт вернул другую главу" }
+        if (expectedTitle != null && d.has("manga_id")) require(J.int(d.opt("manga_id")) == expectedTitle)
         val bases = imageBases(session)
         session.checkCurrent()
         return parsePages(d.getJSONArray("pages"), bases)

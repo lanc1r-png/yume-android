@@ -365,13 +365,13 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                             TextButton(onClick = { bulk = true }) { Text("Скачать ⬇") }
                             androidx.compose.material3.DropdownMenu(expanded = bulk, onDismissRequest = { bulk = false }) {
                                 val readIds = ReadStore.read[t.readKey.toString()].orEmpty().toSet()
-                                val from = chapters.indexOfFirst { it.id !in readIds }.let { if (it < 0) 0 else it }
+                                val unread = chapters.filter { it.id !in readIds }
                                 fun go(list: List<Chapter>) {
                                     bulk = false
                                     if (android.os.Build.VERSION.SDK_INT >= 33) askPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                     DownloadManager.enqueue(t, chapters, list)
                                 }
-                                val trip = chapters.filter { it.id !in readIds }.take(10)
+                                val trip = unread.take(10)
                                 if (trip.isNotEmpty()) {
                                     val mb = DownloadManager.estimate(site) * trip.size / 1048576
                                     androidx.compose.material3.DropdownMenuItem(
@@ -381,9 +381,9 @@ fun DetailScreen(initial: Title, resumeId: Int? = null, routeId: Int? = null) {
                                             DownloadManager.enqueue(t, chapters, trip, travel = true)
                                         })
                                 }
-                                androidx.compose.material3.DropdownMenuItem(text = { Text("Следующие 10 непрочитанных") }, onClick = { go(chapters.drop(from).take(10)) })
-                                androidx.compose.material3.DropdownMenuItem(text = { Text("Следующие 50 непрочитанных") }, onClick = { go(chapters.drop(from).take(50)) })
-                                androidx.compose.material3.DropdownMenuItem(text = { Text("Все непрочитанные") }, onClick = { go(chapters.filter { it.id !in readIds }) })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Следующие 10 непрочитанных") }, onClick = { go(unread.take(10)) })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Следующие 50 непрочитанных") }, onClick = { go(unread.take(50)) })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Все непрочитанные") }, onClick = { go(unread) })
                                 androidx.compose.material3.DropdownMenuItem(text = { Text("Все главы") }, onClick = { go(chapters) })
                             }
                         }

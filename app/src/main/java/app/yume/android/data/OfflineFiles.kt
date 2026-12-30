@@ -126,6 +126,24 @@ internal class OfflineFiles(ctx: Context, val key: DownloadKey) {
     }
 
     suspend fun network(url: String, name: String, budget: Long, check: () -> Unit) {
+        for (attempt in 1..3) {
+            check()
+            try {
+                transfer(url, name, budget, check)
+                return
+            } catch (e: ApiException) {
+                if (attempt == 3 || (e.code != 429 && e.code !in 500..599)) throw e
+                val pause = retryMillis(e.retryAfter, System.currentTimeMillis(), 1500L * attempt)
+                if (pause > 60000L) throw e
+                delay(pause)
+            } catch (e: IOException) {
+                if (attempt == 3 || e is SpaceLimit || e is WifiRequired) throw e
+                delay(1500L * attempt)
+            }
+        }
+    }
+
+    private suspend fun transfer(url: String, name: String, budget: Long, check: () -> Unit) {
         val request = Request.Builder().url(url).header("Referer", key.site.referer).header("User-Agent", Api.UA).build()
         require(request.url.isHttps)
         val call = Api.httpClient.newCall(request)
@@ -152,7 +170,7 @@ internal class OfflineFiles(ctx: Context, val key: DownloadKey) {
         }
     }
 
-    private fun imageKey(url: String) = digest(url.substringBefore('?').toByteArray())
+    private fun imageKey(url: String) = digest(url.toByteArray())
     private fun novel(raw: String): List<Block> {
         val root = JSONObject(raw)
         val data = root.getJSONObject("data")
@@ -179,7 +197,7 @@ internal class OfflineFiles(ctx: Context, val key: DownloadKey) {
         } else {
             require(pages.isNotEmpty())
             for (p in pages) {
-                val name = digest((p.id.toString() + "|" + p.stable + "|" + p.urls.firstOrNull()?.substringBefore('?')).toByteArray())
+                val name = digest((p.id.toString() + "|" + p.stable + "|" + p.urls.firstOrNull()).toByteArray())
                 assets[name] = p.urls
                 list.put(JSONObject().put("slot", p.id).put("page", p.postPage).put("stable", p.stable)
                     .put("width", p.width).put("height", p.height).put("file", name))

@@ -110,7 +110,7 @@ internal object DownloadManager {
         if (checks.isNotEmpty()) s.background.launch {
             for (d in checks) verify(s, d)
         }
-        if (tasks.values.any { it.key.matches(s) && it.phase == Phase.QUEUED }) schedule(ctx, s)
+        if (tasks.values.any { it.key.matches(s) && it.phase == Phase.QUEUED }) schedule(ctx, s, ExistingWorkPolicy.KEEP)
     }
 
     private suspend fun verify(session: Session, d: Download): SavedContent? {
@@ -156,7 +156,9 @@ internal object DownloadManager {
         val n = (open[key] ?: 0) + if (enter) 1 else -1
         if (n > 0) open[key] = n else open.remove(key)
     }
-    fun canRemove(d: Download) = d.removable(open.keys)
+    fun canRemove(d: Download) = d.removable(open.keys) && open.keys.none {
+        it.owner == d.key.owner && it.site == d.key.site && it.title == d.key.title
+    }
     fun pin(d: Download) {
         if (tasks[d.key] != d) return
         if (d.legacy) KV.putString(bookKey(d.key.site, d.key.title), d.book.json())
@@ -177,7 +179,7 @@ internal object DownloadManager {
         val s = Sessions.current
         if (!s.site.isBook || s.owner == "pending" || title.id <= 0 || targets.isEmpty()) return
         val previous = tasks.values.filter { it.key.site == s.site && it.key.title == title.id }
-        val book = LocalBook(title, (all + previous.flatMap { listOf(it.chapter) } + targets).distinctBy { it.id })
+        val book = LocalBook(title, (all + previous.firstOrNull()?.book?.chapters.orEmpty() + previous.map { it.chapter } + targets).distinctBy { it.id })
         val edit = KV.sp.edit().putString(bookKey(s.site, title.id), book.json())
         var added = false
         for (c in targets.distinctBy { it.id }) {
@@ -185,7 +187,7 @@ internal object DownloadManager {
             val key = DownloadKey(s.owner, s.site, title.id, c.id)
             val existing = tasks[key]
             if (existing != null && (automatic || existing.active || existing.phase == Phase.READY)) {
-                if (travel && !existing.pinned) pin(existing)
+                if (travel && !existing.pinned && existing.phase != Phase.CHECKING) pin(existing)
                 continue
             }
             val next = Download(key, book, c, Phase.QUEUED, existing?.bytes ?: 0,
@@ -211,7 +213,9 @@ internal object DownloadManager {
         enqueue(d.book.title, d.book.chapters, listOf(d.chapter))
     }
 
-    private fun schedule(ctx: Context, s: Session) {
+    internal var workScheduler: ((Session) -> Unit)? = null
+    private fun schedule(ctx: Context, s: Session, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
+        workScheduler?.let { it(s); return }
         val constraints = Constraints.Builder().setRequiredNetworkType(
             if (Prefs.offWifi) NetworkType.UNMETERED else NetworkType.CONNECTED
         ).setRequiresStorageNotLow(true).build()
@@ -219,13 +223,13 @@ internal object DownloadManager {
             .setConstraints(constraints)
             .setInputData(workDataOf("owner" to s.owner, "source" to s.site.key)).build()
         WorkManager.getInstance(ctx).enqueueUniqueWork("chapters08." + s.owner + "." + s.site.key,
-            ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+            policy, work)
     }
 
     fun settingsChanged() {
         val session = Sessions.current
         if (!Prefs.offPrefetch) tasks.values.filter { it.automatic }.forEach(::pause)
-        if (tasks.values.any { it.key.matches(session) && it.phase == Phase.QUEUED }) schedule(KV.context, session)
+        if (tasks.values.any { it.key.matches(session) && it.phase in setOf(Phase.QUEUED, Phase.RUNNING) }) schedule(KV.context, session, ExistingWorkPolicy.REPLACE)
     }
 
     private fun checkNetwork(s: Session) {
@@ -265,10 +269,11 @@ internal object DownloadManager {
             try {
                 coroutineScope {
                     val transfer = async(Dispatchers.IO + session, start = CoroutineStart.LAZY) {
-                        val limit = withContext(Dispatchers.Main) { quota(item) }
+                        checkNetwork(session)
+                        val limit = withContext(Dispatchers.Main) { session.checkCurrent(); quota(item) }
                         checkNetwork(session)
                         val slug = requireNotNull(item.book.title.slugUrl)
-                        val pages = if (item.key.site.isManga) Api.pages(slug, item.chapter, session) else emptyList()
+                        val pages = if (item.key.site.isManga) Api.chapterPages(slug, item.chapter, session, item.key.title) else emptyList()
                         val raw = if (item.key.site.isRanobe) Api.chapterRaw(slug, item.chapter) else null
                         val check = { checkNetwork(session) }
                         files.save(raw, pages, limit, check) { url, name, space -> files.network(url, name, space, check) }
