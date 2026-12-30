@@ -52,7 +52,7 @@ fun ContinueHero(item: HistoryItem) {
         if (p != null && p.duration > 0 && p.position > 5) minOf(1.0, p.position / p.duration).toFloat() else null
     } else {
         val total = FavMetaStore.count(item.title) ?: 0
-        val done = ReadStore.read[item.title.readKey.toString()]?.size ?: 0
+        val done = ReadStore.completedCount(item.title)
         if (total > 0 && done > 0) minOf(1f, done.toFloat() / total) else null
     }
     Row(

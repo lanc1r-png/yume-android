@@ -9,7 +9,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Сколько серий и глав открыто за день. Один и тот же эпизод или глава за день считаются один раз. */
+/** Уникальные события за день. Для манги с 06 учитываем только завершённые главы. */
 object ActivityStore {
     fun invalidate() { daysCache = null; version++ }
     private const val KEY = "activity.v1"

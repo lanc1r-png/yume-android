@@ -120,12 +120,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
-private fun prefetch(ctx: Context, urls: List<String>) {
+private fun pageRequest(ctx: Context, session: Session, url: String): ImageRequest.Builder {
+    val key = "reader/" + session.owner + "/" + session.site.key + "/" + url
+    return ImageRequest.Builder(ctx).data(url).diskCacheKey(key).memoryCacheKey(key)
+}
+
+private fun prefetch(ctx: Context, session: Session, urls: List<String>) {
     val loader = SingletonImageLoader.get(ctx)
     for (u in urls) {
         loader.enqueue(
-            ImageRequest.Builder(ctx)
-                .data(u)
+            pageRequest(ctx, session, u)
                 .size(64, 64)
                 .memoryCachePolicy(CachePolicy.DISABLED)
                 .build(),
@@ -268,7 +272,7 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
             val prepared = ReaderVisit(session, title, next, result, anchor)
             if (!prepared.missing) {
                 incoming = prepared
-                prefetch(ctx, result.drop(prepared.start).take(2).mapNotNull { it.urls.firstOrNull() })
+                prefetch(ctx, session, result.drop(prepared.start).take(2).mapNotNull { it.urls.firstOrNull() })
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* A foreground attempt still has the full error and retry UI. */ }
@@ -279,7 +283,7 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
         if (pages.isEmpty()) return@LaunchedEffect
         val from = shown.coerceIn(0, pages.size - 1)
         val urls = (from until minOf(from + 5, pages.size)).mapNotNull { pages[it].urls.firstOrNull() }
-        prefetch(ctx, urls)
+        prefetch(ctx, session, urls)
     }
 
     // системные панели скрываются вместе с интерфейсом читалки
@@ -469,6 +473,10 @@ fun ReaderScreen(route: Route.Reader, onClose: () -> Unit,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Режим чтения", style = MaterialTheme.typography.titleLarge)
+                if (pages.any { it.urls.isEmpty() } || active?.failed?.isNotEmpty() == true) {
+                    Text("Глава загружена не полностью")
+                    TextButton(onClick = { showSettings = false; reloadTick++ }) { Text("Загрузить главу заново") }
+                }
                 PageActions(session, title, active, shown, jump = { b ->
                     val dest = chapters.indexOfFirst { it.id == b.chapterID }
                     if (dest >= 0) {
@@ -586,7 +594,7 @@ private fun MangaPageImage(
     var attempt by remember(page.id) { mutableIntStateOf(0) }
     val ctx = LocalPlatformContext.current
     val request = remember(page.urls, idx, attempt, sharp) {
-        val b = ImageRequest.Builder(ctx).data(page.urls[idx.coerceAtMost(page.urls.lastIndex)])
+        val b = pageRequest(ctx, visit.session, page.urls[idx.coerceAtMost(page.urls.lastIndex)])
         // для зума страница декодируется в большом разрешении, иначе при приближении она «мылится»
         if (sharp && !flow) b.size(2000, 3200)
         if (flow) b.size(coil3.size.Size(coil3.size.Dimension.Pixels(2000), coil3.size.Dimension.Undefined))

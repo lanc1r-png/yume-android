@@ -55,7 +55,7 @@ internal object ReaderEngine {
 
 /** Belongs to one loaded chapter. Prefetched/adjacent pages cannot move the cursor. */
 internal class ReaderVisit(
-    private val session: Session, private val title: Title, val chapter: Chapter,
+    val session: Session, private val title: Title, val chapter: Chapter,
     val pages: List<MangaPage>, val initial: PageAnchor?,
 ) {
     val ready = mutableStateMapOf<Int, String>()
@@ -70,6 +70,7 @@ internal class ReaderVisit(
         page.stable?.let { "id:$it" } ?: "slot:" + page.id
     }
     init {
+        session.checkCurrent()
         val raw = KV.getString(ReaderEngine.key(session.site, title.id, chapter.id), null)
         if (raw != null) runCatching {
             val seen = JSONObject(raw).optJSONArray("seen") ?: return@runCatching
@@ -108,6 +109,7 @@ internal class ReaderVisit(
             finished = true
             flush()
             ReadStore.mark(key, chapter.id)
+            ActivityStore.record("manga", chapter.id)
             SiteSync.view(title.id, chapter.id)
         }
     }

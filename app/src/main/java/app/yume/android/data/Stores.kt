@@ -213,7 +213,7 @@ object HistoryStore {
 
     fun recordChapter(title: Title, chapterId: Int, chapterTitle: String) {
         current.record(title, chapterId, chapterTitle)
-        ActivityStore.record(if (Site.current.isManga) "manga" else "novels", chapterId)
+        if (!Site.current.isManga) ActivityStore.record("novels", chapterId)
     }
 
     fun recordEpisode(title: Title, ep: EpisodeShort) {
@@ -347,6 +347,14 @@ object ReadStore {
         val cached = setCache[k]
         val set = if (cached != null && cached.first === list) cached.second else list.toHashSet().also { setCache[k] = list to it }
         return chapterId in set
+    }
+
+    fun completedCount(title: Title): Int {
+        val ids = read[title.readKey.toString()].orEmpty()
+        if (!Site.current.isManga) return ids.size
+        val snapshot = FavUpdater.state(title)
+        return if (snapshot.checked == null) ids.distinct().size
+            else ids.toSet().count { it in snapshot.current }
     }
 
     fun lastChapter(titleKey: Int): Int? = last[titleKey.toString()]

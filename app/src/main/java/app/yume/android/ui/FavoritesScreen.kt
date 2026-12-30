@@ -90,7 +90,7 @@ private fun FavCard(t: Title, site: Site, onClick: () -> Unit) {
         ?: count?.takeIf { it > 0 }?.let { if (site.isBook) "$it гл." else "$it эп." }
     val progress = if (site.isBook) {
         val total = count ?: 0
-        val done = ReadStore.read[t.readKey.toString()]?.size ?: 0
+        val done = ReadStore.completedCount(t)
         if (total > 0 && done > 0) minOf(1f, done.toFloat() / total) else null
     } else null
     var menu by remember { mutableStateOf(false) }

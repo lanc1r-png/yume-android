@@ -1,6 +1,8 @@
 package app.yume.android
 
 import android.app.Application
+import coil3.asImage
+import coil3.memory.MemoryCache
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +65,7 @@ class Reader06Test {
         v.display(0, .625f, false)
         assertEquals(9, Parts.saved(s.site, book))
         assertFalse(ReadStore.isRead(book.readKey, 9))
+        assertTrue(ActivityStore.days().isEmpty())
         v.failed[1] = true
         v.ready.remove(1)
         v.display(1, 0f, true)
@@ -71,11 +74,16 @@ class Reader06Test {
         v.ready[2] = "ok"
         v.display(2, 0f, true)
         assertFalse(ReadStore.isRead(book.readKey, 9))
+        assertTrue(ActivityStore.days().isEmpty())
         v.failed.clear()
         v.ready[1] = "ok"
         v.display(1, 0f, false)
         v.display(2, 0f, true)
         assertTrue(ReadStore.isRead(book.readKey, 9))
+        assertEquals(1, ActivityStore.days().values.single().manga)
+        KV.putString("updates.ids.v1.manga.12", ReleaseState(current = setOf(9,10), checked = 100L).json())
+        FavUpdater.reset()
+        assertEquals(1, ReadStore.completedCount(book))
         val plan = BackupFormat.inspect(BackupFormat.encode(s.owner, KV.all()) { error("file") }, s.owner)
         assertTrue(ReaderEngine.key(s.site, 12, 9) in plan.values)
         Prefs.selectPlatform("hentai")
@@ -116,6 +124,11 @@ class Reader06Test {
 
     @Test fun displayedDrawableThroughReader() {
         init()
+        val url = "android.resource://android/" + android.R.drawable.ic_menu_gallery
+        val cache = requireNotNull(coil3.SingletonImageLoader.get(KV.context).memoryCache)
+        val bitmap = android.graphics.Bitmap.createBitmap(300, 450, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.BLUE)
+        cache[MemoryCache.Key("reader/user-1/manga/" + url)] = MemoryCache.Value(bitmap.asImage())
         val route = Parts.route(Site.MANGA, book, listOf(ch), emptyList(), ch.id) as Route.Reader
         val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
@@ -123,13 +136,16 @@ class Reader06Test {
             host.get().setContent {
                 MaterialTheme {
                     ReaderScreen(route, {}) { _, _, _ ->
-                        listOf(MangaPage(0, listOf("android.resource://android/" + android.R.drawable.ic_menu_gallery),
+                        listOf(MangaPage(0, listOf(url),
                             100f, 150f, "real"))
                     }
                 }
             }
+            compose.mainClock.advanceTimeBy(500)
+            compose.waitForIdle()
             compose.waitUntil(12000) {
                 compose.mainClock.advanceTimeBy(100)
+                compose.waitForIdle()
                 ReadStore.isRead(book.readKey, ch.id)
             }
             compose.onNodeWithContentDescription("Страница 1").assertExists()
