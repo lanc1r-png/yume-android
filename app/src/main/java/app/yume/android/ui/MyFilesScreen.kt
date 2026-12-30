@@ -72,6 +72,10 @@ internal fun MyFilesScreen(close: () -> Unit) {
     val book=selected
     if (book!=null) {
         fun leave() { selected=null; revision++ }
+        if (book.isText) {
+            LocalTextReader(shelf,book,::leave)
+            return
+        }
         BackHandler { leave() }
         LocalPages(shelf,book,{ selected=it; books=books.map { old -> if (old.id==it.id) it else old } },::leave)
         return
@@ -84,7 +88,7 @@ internal fun MyFilesScreen(close: () -> Unit) {
                     Button({ launch(false) },Modifier.weight(1f),enabled=!busy && pending==null) { Text("Файлы") }
                     FilledTonalButton({ launch(true) },Modifier.weight(1f),enabled=!busy && pending==null) { Text("Папка") }
                 }
-                Text("PDF, CBZ, ZIP и изображения. Выбранные изображения станут одной книгой. Оригиналы останутся на месте.",
+                Text("TXT, HTML, XHTML, PDF, CBZ, ZIP и изображения. Выбранные изображения станут одной книгой. Оригиналы останутся на месте.",
                     Modifier.padding(vertical=10.dp),style=MaterialTheme.typography.bodyMedium)
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (message.isNotBlank()) Text(message,style=MaterialTheme.typography.bodyMedium)
@@ -94,7 +98,7 @@ internal fun MyFilesScreen(close: () -> Unit) {
                     color=MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.fillMaxWidth().padding(18.dp)) {
                         Text(entry.name,style=MaterialTheme.typography.titleMedium,maxLines=2)
-                        Text("${entry.kind} · Страница ${entry.page+1} из ${entry.count}",
+                        Text(entry.kind+" · "+(if (entry.isText) "Блок" else "Страница")+" ${entry.page+1} из ${entry.count}",
                             style=MaterialTheme.typography.bodyMedium)
                         if (entry.notes.isNotEmpty()) Text("Заметки · ${entry.notes.size}")
                     }
@@ -179,5 +183,99 @@ private fun LocalPages(shelf: MyFiles, book: ImportedBook, updated: (ImportedBoo
                     save(book.copy(page=index,notes=notes))
                 },enabled=!saving) { Text("Сохранить") }
             },dismissButton={ TextButton({ draft=null },enabled=!saving) { Text("Отмена") } })
+    }
+}
+
+@Composable
+private fun LocalTextReader(shelf: MyFiles, initial: ImportedBook, leave: ()->Unit) {
+    val session=remember { Sessions.current }
+    val scope=rememberCoroutineScope()
+    var current by remember { mutableStateOf(initial) }
+    var stored by remember { mutableStateOf(initial) }
+    var blocks by remember { mutableStateOf<List<Block>>(emptyList()) }
+    var font by remember { mutableFloatStateOf(KV.getFloat("reader.font",18f).coerceIn(12f,36f)) }
+    var error by remember { mutableStateOf(false) }
+    var writeError by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var target by remember { mutableStateOf<Int?>(null) }
+    var draft by remember { mutableStateOf("") }
+    LaunchedEffect(initial.id) {
+        try {
+            val content=withContext(Dispatchers.IO) { shelf.text(initial) }
+            val at=requireNotNull(NovelPosition(initial.page,initial.offset).validFor(content))
+            current=initial.copy(page=at.block,offset=at.offset)
+            blocks=content
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error=true }
+    }
+    suspend fun persist(value: ImportedBook): Boolean {
+        return try {
+            withContext(Dispatchers.IO) { shelf.save(value) }
+            stored=value
+            writeError=false
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { writeError=true; false }
+    }
+    LaunchedEffect(current,saving) {
+        if (!saving && current!=stored) {
+            delay(300)
+            persist(current)
+        }
+    }
+    DisposableEffect(initial.id) {
+        onDispose {
+            val last=current
+            if (last!=stored) session.background.launch { runCatching { shelf.save(last) } }
+        }
+    }
+    fun finish() {
+        if (saving) return
+        saving=true
+        scope.launch {
+            if (current==stored || persist(current)) leave()
+            else saving=false
+        }
+    }
+    fun edit(i: Int) {
+        if (saving) return
+        draft=current.notes[i].orEmpty()
+        target=i
+    }
+    BackHandler { finish() }
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        OneHeader(initial.name,::finish,subtitle="Блок ${current.page+1} из ${initial.count}")
+        Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
+            if (error) Text("Не удалось прочитать копию. Позиция сохранена.")
+            else if (blocks.isEmpty()) CircularProgressIndicator()
+            else ImportedTextBody(initial.name,blocks,NovelPosition(current.page,current.offset),font,
+                { at -> if (!saving && target==null) current=current.copy(page=at.block,offset=at.offset) },::edit)
+        }
+        if (writeError) TextButton({ leave() }) { Text("Выйти без сохранения") }
+        current.notes[current.page]?.let { Text(it,Modifier.padding(horizontal=16.dp),maxLines=2) }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
+            TextButton({ font=(font-2).coerceAtLeast(12f) }) { Text("А−") }
+            TextButton({ edit(current.page) },enabled=blocks.isNotEmpty() && !saving) { Text("Заметка") }
+            TextButton({ font=(font+2).coerceAtMost(36f) }) { Text("А+") }
+        }
+    }
+    target?.let { i ->
+        AlertDialog(onDismissRequest={ if (!saving) target=null },title={ Text("Заметка к блоку ${i+1}") },
+            text={
+                Column {
+                    OutlinedTextField(draft,{ if (it.length<=2000) draft=it },enabled=!saving,maxLines=6)
+                    if (writeError) Text("Не удалось сохранить")
+                }
+            },confirmButton={
+                TextButton({
+                    val notes=if (draft.isBlank()) current.notes-i else current.notes+(i to draft)
+                    val next=current.copy(notes=notes)
+                    saving=true
+                    scope.launch {
+                        if (persist(next)) { current=next; target=null }
+                        saving=false
+                    }
+                },enabled=!saving) { Text("Сохранить") }
+            },dismissButton={ TextButton({ target=null },enabled=!saving) { Text("Отмена") } })
     }
 }
