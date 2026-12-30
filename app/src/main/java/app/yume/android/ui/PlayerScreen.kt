@@ -113,7 +113,7 @@ private fun buildPlayer(ctx: android.content.Context, headers: Map<String, Strin
 @Composable
 fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
     nativePlayer: (android.content.Context, Map<String, String>) -> Player = ::buildPlayer,
-    load: suspend (Int) -> VariantsResult = Api::variants,
+    load: (suspend (Int) -> VariantsResult)? = null,
 ) {
     val episodes = route.episodes
     val session = remember { Sessions.current }
@@ -154,6 +154,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
         val cursor = remember { PlaybackCursor(session, episode.id) }
         var request by remember { mutableIntStateOf(0) }
         var resolver by remember { mutableStateOf<Job?>(null) }
+        var timeout by remember { mutableStateOf<Job?>(null) }
         var chooser by remember { mutableStateOf(false) }
         var playing by remember { mutableStateOf(false) }
         var finished by remember { mutableStateOf(false) }
@@ -185,6 +186,8 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
         }
 
         fun releasePlayer() {
+            timeout?.cancel()
+            timeout = null
             savePosition()
             val old = player
             player = null
@@ -218,7 +221,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             val tag = "${attemptIndex + 1}/${attempts.size.coerceAtLeast(1)} · ${hostOf(url)}"
             playInfo = "Загрузка… $tag"
             // Если за 15 секунд плеер так и не начал играть, пробуем следующий вариант.
-            scope.launch {
+            timeout = scope.launch {
                 delay(15000)
                 if (cursor.active && !cursor.ready && player === p && p.playbackState != Player.STATE_READY && p.playbackState != Player.STATE_ENDED) {
                     advanceRef(p, "нет ответа 15 с ($tag)")
@@ -247,6 +250,13 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
                     }
                 }
 
+                override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK && player === p && cursor.active) {
+                        cursor.capture(newPosition.positionMs, p.duration)
+                        ProgressStore.flush()
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     if (!cursor.active || player !== p) return
                     val code = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
@@ -263,6 +273,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
                     if (!cursor.active || player !== p) return
                     when (state) {
                         Player.STATE_READY -> {
+                            timeout?.cancel()
                             cursor.prepared()
                             finished = false
                             playbackError = null
@@ -392,7 +403,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             loading = true
             error = null
             try {
-                val r = load(episode.id)
+                val r = load?.invoke(episode.id) ?: Api.variants(episode.id, title.id, session)
                 ensureActive()
                 if (!cursor.active) return@LaunchedEffect
                 variants = r.variants
@@ -406,7 +417,10 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (cursor.active) error = "Не удалось загрузить серию"
+                if (cursor.active) {
+                    releasePlayer()
+                    error = "Не удалось загрузить серию"
+                }
             }
             loading = false
         }
@@ -504,7 +518,7 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
                     )
                     loading || resolving -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
                 }
-                playbackError?.let {
+                (playbackError ?: error?.takeIf { Pip.inPip })?.let {
                     Text(it, Modifier.align(Alignment.Center).padding(16.dp), color = Color(0xFFFFA726))
                 }
                 if (playbackError == null) playInfo?.let {
@@ -513,6 +527,9 @@ fun PlayerScreen(route: Route.Player, onClose: () -> Unit,
             }
         }
 
+        LaunchedEffect(playbackError, error) {
+            if (playbackError != null || error != null) fullscreen = false
+        }
         val immersive = fullscreen || Pip.inPip
         Column(Modifier.fillMaxSize()) {
             if (!immersive)

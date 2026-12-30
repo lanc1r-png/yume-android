@@ -91,6 +91,16 @@ class Player10Test {
         assertTrue(ProgressStore.get(101)!!.finished)
     }
 
+    @Test fun rejectsWrongEpisodeTitleAndSource() {
+        val data = JSONObject().put("id", 101).put("anime_id", 13).put("site_id", Site.ANIME.id)
+        val root = JSONObject().put("data", data)
+        assertSame(data, Api.episodeData(root,13,101))
+        assertTrue(runCatching { Api.episodeData(root,13,102) }.isFailure)
+        assertTrue(runCatching { Api.episodeData(root,14,101) }.isFailure)
+        data.put("site_id", Site.MANGA.id)
+        assertTrue(runCatching { Api.episodeData(root,13,101) }.isFailure)
+    }
+
     @Test fun prefersExplicitQualityOtherwiseCapsAtFullHd() {
         assertEquals("1080p", choices.preferredQuality(null)?.title)
         assertEquals("720p", choices.preferredQuality("720p")?.title)

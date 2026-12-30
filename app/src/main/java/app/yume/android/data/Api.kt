@@ -587,18 +587,19 @@ object Api {
         return root.optJSONArray("data").objects().mapNotNull { EpisodeShort.from(it) }
     }
 
-    @Volatile
-    private var cachedServers: List<VideoServer>? = null
+    private val cachedServers = java.util.WeakHashMap<Session, List<VideoServer>>()
 
-    private suspend fun videoServers(): List<VideoServer> {
-        cachedServers?.let { if (it.isNotEmpty()) return it }
-        val root = rawRoot("/constants", listOf("fields[]" to "videoServers"))
+    private suspend fun videoServers(session: Session): List<VideoServer> {
+        session.checkCurrent()
+        synchronized(cachedServers) { cachedServers[session]?.let { return it } }
+        val root = rawRoot("/constants", listOf("fields[]" to "videoServers"), session)
+        session.checkCurrent()
         val d = root.optJSONObject("data") ?: root
         val list = d.optJSONArray("videoServers").objects().mapNotNull { e ->
             val u = J.str(e.opt("url")) ?: return@mapNotNull null
             VideoServer(J.str(e.opt("id")), J.str(e.opt("label")), u)
         }
-        if (list.isNotEmpty()) cachedServers = list
+        if (list.isNotEmpty()) synchronized(cachedServers) { cachedServers[session] = list }
         return list
     }
 
@@ -619,10 +620,20 @@ object Api {
         return CalendarEntry.translation(root.optJSONObject("data") ?: root, title, id)
     }
 
-    suspend fun variants(episodeId: Int): VariantsResult {
-        val text = raw("/episodes/$episodeId")
+    internal fun episodeData(root: JSONObject, titleId: Int, episodeId: Int): JSONObject {
+        val d = root.optJSONObject("data") ?: root
+        require(Discovery.accepts(Site.ANIME, root) && Discovery.accepts(Site.ANIME, d))
+        if (d.has("id")) require(J.int(d.opt("id")) == episodeId)
+        if (d.has("anime_id")) require(J.int(d.opt("anime_id")) == titleId)
+        return d
+    }
+
+    suspend fun variants(episodeId: Int, titleId: Int, session: Session): VariantsResult {
+        session.checkCurrent()
+        require(session.site.isAnime)
+        val d = episodeData(rawRoot("/episodes/$episodeId", operation = session), titleId, episodeId)
         val servers = try {
-            videoServers()
+            videoServers(session)
         } catch (e: ApiException) {
             emptyList()
         } catch (e: java.io.IOException) {
@@ -632,8 +643,7 @@ object Api {
         val base: String? = mainServer?.url
         val otherBases = servers.map { it.url }.filter { it != base }
 
-        val root = J.parse(text) as? JSONObject ?: throw ApiException(0, "Некорректный ответ сервера")
-        val d = root.optJSONObject("data") ?: root
+        session.checkCurrent()
         val players = d.optJSONArray("players").objects()
 
         val native = ArrayList<PlayableVariant>()
