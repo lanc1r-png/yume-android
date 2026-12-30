@@ -76,6 +76,19 @@ class Profile11BTest {
         assertTrue(ActivityStore.days().isEmpty())
     }
 
+    @Test fun homeClearsOnlyVisibleHistory() {
+        val history = HistoryStore.forSite(Site.MANGA)
+        history.record(manga,1,"Глава 1")
+        history.record(title(43,"Восток"),2,"Глава 2")
+        ProfilePrivacy.hide(Sessions.current,manga)
+        history.clearVisible(Site.MANGA)
+        Sessions.switch("user-1",null)
+        assertEquals(42,history.items.single().title.id)
+        assertTrue(LibrarySearch.snapshot(Sessions.current).isEmpty())
+        ProfilePrivacy.restore(Sessions.current,"manga.42")
+        assertEquals(42,LibrarySearch.snapshot(Sessions.current).single().title.id)
+    }
+
     @Test fun legacyDaysAndMonthBoundary() {
         val raw = """{"2024-02-29":{"seen":["manga:manga:1","manga:manga:1","hentai:manga:3"]},"2024-03-01":{"seen":["anime:episodes:7"]}}"""
         KV.putString("activity.v1",raw)

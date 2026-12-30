@@ -176,6 +176,11 @@ class HistoryList(private val key: String) {
         save()
     }
 
+    fun clearVisible(site: Site) {
+        val visibility = ProfilePrivacy.state
+        if (visibility.show(Section.HISTORY) && items.removeAll { visibility.allows(site,it.title.id) }) save()
+    }
+
     fun clear() {
         items.clear()
         save()

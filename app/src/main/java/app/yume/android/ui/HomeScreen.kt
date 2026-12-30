@@ -254,7 +254,7 @@ fun HomeScreen() {
         if (history.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(if (site.isAnime) "Продолжить смотреть" else "Продолжить читать", actionText = "Очистить", onAction = { HistoryStore.clear() })
+                    SectionHeader(if (site.isAnime) "Продолжить смотреть" else "Продолжить читать", actionText = "Очистить", onAction = { HistoryStore.forSite(site).clearVisible(site) })
                     ContinueHero(history.first())
                     val rest = history.drop(1)
                     if (rest.isNotEmpty()) {

@@ -179,7 +179,7 @@ internal object DownloadManager {
         KV.remove(PREFIX + k.id)
         if (tasks.keys.none { it.site == k.site && it.title == k.title }) KV.remove(bookKey(k.site, k.title))
     }
-    fun clearVisible() = visible.forEach(::remove)
+    fun clearVisible() = visible.filter { ProfilePrivacy.state.allows(it.key.site,it.key.title) }.forEach(::remove)
 
     fun enqueue(title: Title, all: List<Chapter>, targets: List<Chapter>, automatic: Boolean = false, travel: Boolean = false) {
         val s = Sessions.current
