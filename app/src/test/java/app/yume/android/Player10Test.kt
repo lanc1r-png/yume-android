@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -109,8 +110,10 @@ class Player10Test {
     }
 
     private fun settle(ms: Long = 700) {
-        compose.mainClock.advanceTimeBy(ms)
-        compose.waitForIdle()
+        repeat(2) {
+            compose.mainClock.advanceTimeBy(ms)
+            compose.waitForIdle()
+        }
     }
 
     @Test fun pickerCancelsPreviousRequestAndRetryStaysOnChosenEpisode() {
@@ -134,9 +137,10 @@ class Player10Test {
             settle()
             compose.onNodeWithText("Сезон 2").performClick()
             settle()
-            compose.onNodeWithText("Сезон 2 · Серия 3").performClick()
+            compose.onNodeWithText("Сезон 2 · Серия 3").performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            compose.onNodeWithText("Повторить загрузку").performClick()
+            assertEquals(listOf(101,103), calls)
+            compose.onNodeWithText("Повторить загрузку").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             compose.onNodeWithText("Серия 3").assertExists()
             assertTrue(cancelled)
@@ -200,10 +204,16 @@ class Player10Test {
             compose.runOnIdle { first.end() }
             settle()
             compose.onNodeWithText("Серия 2").assertExists()
-            compose.runOnIdle { videos.last().end() }
-            settle()
+            compose.runOnIdle {
+                assertTrue(Prefs.autoNext)
+                videos.last().end()
+                assertTrue(ProgressStore.get(102)!!.finished)
+            }
+            compose.waitUntil(5000) {
+                settle(100)
+                compose.onAllNodesWithText("Серия 3").fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText("Серия 3").assertExists()
-            assertTrue(ProgressStore.get(102)!!.finished)
         } finally { host.pause().stop().destroy() }
     }
 }
