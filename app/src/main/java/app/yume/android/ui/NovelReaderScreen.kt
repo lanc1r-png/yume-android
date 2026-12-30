@@ -114,7 +114,6 @@ import app.yume.android.data.DownloadManager
 import app.yume.android.data.FavoritesStore
 import app.yume.android.data.HistoryStore
 import app.yume.android.data.KV
-import app.yume.android.data.OfflineStore
 import app.yume.android.data.ReadStore
 import app.yume.android.data.ReaderParser
 import app.yume.android.data.Title
@@ -125,9 +124,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.absoluteValue
 
-sealed class NovelPage {
-    class Text(val text: CharSequence) : NovelPage()
-    class Img(val url: String) : NovelPage()
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import app.yume.android.data.NovelPosition
+import app.yume.android.data.sourceText
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
+
+internal data class NovelFragment(val start: Int, val end: Int, val position: NovelPosition)
+internal sealed class NovelPage(val first: NovelPosition?) {
+    class Text(val text: CharSequence, val parts: List<NovelFragment>) : NovelPage(parts.firstOrNull()?.position)
+    class Img(val url: String, val block: Int) : NovelPage(NovelPosition(block))
+}
+
+internal fun List<NovelPage>.pageFor(at: NovelPosition?): Int {
+    if (at == null) return 0
+    return indexOfLast { page ->
+        val p = page.first
+        p != null && (p.block < at.block || (p.block == at.block && p.offset <= at.offset))
+    }.coerceAtLeast(0)
 }
 
 private fun paintOf(fontPx: Float, serif: Boolean, color: Int, bold: Boolean = false) = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
@@ -149,7 +169,7 @@ private fun layoutOf(
         .build()
 
 /** Режет главу на страницы по размеру экрана: сначала весь текст до иллюстрации собирается и делится по строкам. */
-private fun paginate(
+internal fun paginate(
     blocks: List<Block>,
     title: String,
     widthPx: Int,
@@ -163,6 +183,8 @@ private fun paginate(
     indent: Boolean = false,
 ): List<NovelPage> {
     val pages = ArrayList<NovelPage>()
+    val ranges = ArrayList<NovelFragment>()
+    var cursor = 0
     var sb = SpannableStringBuilder()
     val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 
@@ -193,7 +215,7 @@ private fun paginate(
         val layout = layoutOf(sb, widthPx, fontPx, serif, lineGap, color, bold, justify)
         var s = 0
         val n = layout.lineCount
-        while (s < n && pages.size < 3000) {
+        while (s < n) {
             // пустые строки-разделители не должны открывать страницу
             while (s < n && sb.subSequence(layout.getLineStart(s), layout.getLineEnd(s)).isBlank()) s++
             if (s >= n) break
@@ -203,16 +225,31 @@ private fun paginate(
             if (e == s) e = s + 1
             val a = layout.getLineStart(s)
             val b = layout.getLineEnd(e - 1)
-            pages.add(NovelPage.Text(SpannedString(sb.subSequence(a, b))))
+            while (cursor < ranges.size && ranges[cursor].end <= a) cursor++
+            val parts = mutableListOf<NovelFragment>()
+            var j = cursor
+            while (j < ranges.size && ranges[j].start < b) {
+                val r = ranges[j++]
+                val start = maxOf(a, r.start)
+                val end = minOf(b, r.end)
+                if (end > start) parts.add(NovelFragment(start - a, end - a, NovelPosition(r.position.block, start - r.start)))
+            }
+            pages.add(NovelPage.Text(SpannedString(sb.subSequence(a, b)), parts))
             s = e
         }
+        ranges.clear()
+        cursor = 0
         sb = SpannableStringBuilder()
     }
 
     append(title, bold = true, size = fontPx + 6 * fontPx / 18f)
     append("\n")
     gap()
-    for (b in blocks) {
+    for ((i, b) in blocks.withIndex()) {
+        if (b !is Block.Image) {
+            val start = sb.length
+            ranges.add(NovelFragment(start, start + b.sourceText().length, NovelPosition(i)))
+        }
         when (b) {
             is Block.Para -> {
                 val ps = sb.length
@@ -237,7 +274,7 @@ private fun paginate(
             }
             is Block.Image -> {
                 flush()
-                pages.add(NovelPage.Img(b.url))
+                pages.add(NovelPage.Img(b.url, i))
             }
         }
     }
@@ -277,18 +314,18 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
     var index by remember { mutableIntStateOf(route.start.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))) }
     val readerSession = remember { app.yume.android.data.Sessions.current }
     ProtectChapter(readerSession, title.id, chapters.getOrNull(index)?.id)
-    var blocks by remember { mutableStateOf<List<Block>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var blocks by remember(index) { mutableStateOf<List<Block>>(emptyList()) }
+    var loading by remember(index) { mutableStateOf(true) }
+    var error by remember(index) { mutableStateOf<String?>(null) }
     var fontSize by remember { mutableFloatStateOf(KV.getFloat("reader.font", 18f)) }
     var theme by remember { mutableStateOf(KV.getString("reader.theme", "dark") ?: "dark") }
     var serif by remember { mutableStateOf(KV.getBool("reader.serif", false)) }
     var lineGap by remember { mutableFloatStateOf(KV.getFloat("reader.lh", 0.4f)) }
     var chromeHidden by remember { mutableStateOf(Prefs.novelMode == "pages") }
     var showSettings by remember { mutableStateOf(false) }
-    var pages by remember { mutableStateOf<List<NovelPage>>(emptyList()) }
-    var paginating by remember { mutableStateOf(false) }
-    var pagesFor by remember { mutableIntStateOf(-1) }
+    var pages by remember(index) { mutableStateOf<List<NovelPage>>(emptyList()) }
+    var paginating by remember(index) { mutableStateOf(false) }
+
     var showChapters by remember { mutableStateOf(false) }
     var showComments by remember { mutableStateOf(false) }
     var bold by remember { mutableStateOf(KV.getBool("reader.bold", false)) }
@@ -297,12 +334,20 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
     var indent by remember { mutableStateOf(KV.getBool("reader.indent", false)) }
     var dimV by remember { mutableFloatStateOf(KV.getFloat("reader.dim", 0f)) }
     var warmV by remember { mutableFloatStateOf(KV.getFloat("reader.warm", 0f)) }
-    var visibleBlock by remember { mutableIntStateOf(0) }
-    var pendingBlock by remember { mutableStateOf<Int?>(null) }
+    var anchor by remember(index) { mutableStateOf<NovelPosition?>(null) }
+    var jump by remember { mutableStateOf<Pair<Int, NovelPosition>?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    val chapterId = chapters.getOrNull(index)?.id
+    fun rememberPosition(pos: NovelPosition) {
+        if (readerSession !== app.yume.android.data.Sessions.current || chapterId == null ||
+            chapters.getOrNull(index)?.id != chapterId || loading || pos.block !in blocks.indices) return
+        if (anchor != pos) {
+            anchor = pos
+            pos.save(readerSession, title.id, chapterId)
+        }
+    }
     var showBookmarks by remember { mutableStateOf(false) }
-    var hlBlock by remember { mutableStateOf<Int?>(null) }
-    val hlTick = HighlightStore.items.size + HighlightStore.items.sumOf { it.color + it.note.length }
-    val bmTick = BookmarkStore.items.size
+    var hlBlock by remember(index) { mutableStateOf<Int?>(null) }
 
     val pagerState = rememberPagerState(pageCount = { pages.size + 1 })
     val colors = colorsFor(theme, systemDark)
@@ -316,7 +361,7 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
         error = null
         blocks = emptyList()
         pages = emptyList()
-        pagesFor = -1
+
         try {
             val local = DownloadManager.local(readerSession, title.id, ch.id, route.localOnly)
             val parsed = local?.blocks ?: run {
@@ -327,6 +372,10 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
             readerSession.checkCurrent()
             require(parsed.isNotEmpty()) { "Текст главы пуст или недоступен." }
             blocks = parsed
+            val requested = jump?.takeIf { it.first == ch.id }?.second?.validFor(parsed)
+            jump = null
+            anchor = requested ?: NovelPosition.load(readerSession, title.id, ch.id)?.validFor(parsed)
+            requested?.save(readerSession, title.id, ch.id)
             ReadStore.mark(title.readKey, ch.id)
             if (local == null) app.yume.android.data.SiteSync.view(title.id, ch.id)
             HistoryStore.recordChapter(title, ch.id, ch.title)
@@ -372,6 +421,8 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
         }
     }
 
+    val highlights = HighlightStore.items.filter { it.titleKey == title.readKey && it.chapterID == chapterId }
+        .associate { it.start to it.color }
     Box(Modifier.fillMaxSize().background(colors.bg)) {
         if (mode == "scroll") {
             ScrollBody(
@@ -388,13 +439,10 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                 onTap = { chromeHidden = !chromeHidden },
                 key = index,
                 bold = bold, justify = justify, indent = indent, margin = margin,
-                highlights = remember(hlTick, index) {
-                    HighlightStore.items.filter { it.titleKey == title.readKey && it.chapterID == chapters.getOrNull(index)?.id }
-                        .associate { it.start to it.color }
-                },
-                scrollTo = pendingBlock,
-                onScrolled = { pendingBlock = null },
-                onVisible = { visibleBlock = it },
+                highlights = highlights,
+                position = anchor,
+                revision = revision,
+                onVisible = ::rememberPosition,
                 onLongBlock = { hlBlock = it },
             )
         } else {
@@ -404,28 +452,30 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                 val fontPx = with(density) { fontSize.sp.toPx() }
                 val fgInt = colors.fg.toArgb()
 
-                LaunchedEffect(blocks, fontSize, serif, lineGap, fgInt, widthPx, heightPx, index, bold, justify, indent) {
+                LaunchedEffect(blocks, loading, revision, fontPx, serif, lineGap, fgInt, widthPx, heightPx, index, bold, justify, indent) {
                     if (loading || blocks.isEmpty() || widthPx < 100) {
                         pages = emptyList()
+                        paginating = false
                         return@LaunchedEffect
                     }
                     paginating = true
                     val t = chapters.getOrNull(index)?.title ?: ""
-                    val sameChapter = pagesFor == index
-                    val oldCount = if (sameChapter) pages.size else 0
-                    val oldIndex = if (sameChapter) pagerState.currentPage else 0
                     val result = withContext(Dispatchers.Default) {
                         paginate(blocks, t, widthPx, heightPx, fontPx, serif, lineGap, fgInt, bold, justify, indent)
                     }
                     pages = result
-                    pagesFor = index
-                    val pb = pendingBlock
-                    val target = if (pb != null && blocks.isNotEmpty()) {
-                        pendingBlock = null
-                        (pb.toFloat() / blocks.size * result.size).toInt()
-                    } else if (oldCount > 0) (oldIndex.toFloat() / oldCount * result.size).toInt() else 0
+                    val target = result.pageFor(anchor)
                     paginating = false
-                    pagerState.scrollToPage(target.coerceIn(0, result.size))
+                    if (result.isEmpty()) return@LaunchedEffect
+                    withFrameNanos { }
+                    pagerState.scrollToPage(target)
+                    var last = target
+                    snapshotFlow { pagerState.settledPage }.collect { page ->
+                        if (last != page) {
+                            last = page
+                            result.getOrNull(page)?.first?.let(::rememberPosition)
+                        }
+                    }
                 }
 
                 if (loading || paginating) {
@@ -462,10 +512,28 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                             if (p < pages.size) {
                                 when (val pg = pages[p]) {
                                     is NovelPage.Text -> {
-                                        val layout = remember(pg, widthPx, fontPx, serif, lineGap, fgInt, bold, justify) {
-                                            layoutOf(pg.text, widthPx, fontPx, serif, lineGap, fgInt, bold, justify)
+                                        val layout = remember(pg, widthPx, fontPx, serif, lineGap, fgInt, bold, justify, highlights) {
+                                            val styled = SpannableStringBuilder(pg.text)
+                                            for (part in pg.parts) {
+                                                val mark = highlights[part.position.block] ?: continue
+                                                val color = Color(Highlight.PALETTE[mark.coerceIn(0, 3)]).copy(alpha = 0.35f)
+                                                styled.setSpan(android.text.style.BackgroundColorSpan(color.toArgb()),
+                                                    part.start, part.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                            }
+                                            layoutOf(styled, widthPx, fontPx, serif, lineGap, fgInt, bold, justify)
                                         }
-                                        Canvas(Modifier.fillMaxSize()) {
+                                        Canvas(Modifier.fillMaxSize().semantics { contentDescription = pg.text.toString() }
+                                            .pointerInput(layout, margin) {
+                                                detectTapGestures(onTap = { onTap(it.x / size.width) }, onLongPress = { point ->
+                                                    val y = (point.y - 48.dp.toPx()).toInt()
+                                                    if (y in 0 until layout.height) {
+                                                        val at = layout.getLineStart(layout.getLineForVertical(y))
+                                                        pg.parts.firstOrNull { at in it.start until it.end }?.let {
+                                                            hlBlock = it.position.block
+                                                        }
+                                                    }
+                                                })
+                                            }) {
                                             drawIntoCanvas { c ->
                                                 c.nativeCanvas.save()
                                                 c.nativeCanvas.translate(margin.dp.toPx(), 48.dp.toPx())
@@ -477,7 +545,7 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                                     is NovelPage.Img -> {
                                         AsyncImage(
                                             model = pg.url,
-                                            contentDescription = null,
+                                            contentDescription = "Иллюстрация " + (pg.block + 1),
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier.fillMaxSize().padding(horizontal = margin.dp, vertical = 48.dp),
                                         )
@@ -541,14 +609,19 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
                         )
                     }
                     val curCh = chapters.getOrNull(index)
-                    val posNow = if (mode == "scroll") visibleBlock else if (pages.isNotEmpty() && blocks.isNotEmpty()) (pagerState.currentPage.toFloat() / pages.size * blocks.size).toInt().coerceIn(0, blocks.size - 1) else 0
-                    val here = if (curCh != null) BookmarkStore.find(title.readKey, curCh.id, posNow - 3, posNow + 4) else null
-                    @Suppress("UNUSED_VARIABLE") val tick = bmTick
-                    IconButton(onClick = {
+                    val current = anchor ?: NovelPosition(0)
+                    val posNow = current.block
+                    val here = BookmarkStore.items.firstOrNull {
+                        it.isText && it.titleKey == title.readKey && it.chapterID == curCh?.id &&
+                            it.position == posNow && it.textOffset == current.offset && it.fraction == current.fraction
+                    }
+                    IconButton(enabled = !loading && blocks.isNotEmpty() && (mode == "scroll" || !paginating),
+                        modifier = Modifier.semantics { contentDescription = if (here == null) "Добавить закладку" else "Убрать закладку" },
+                        onClick = {
                         if (curCh == null) return@IconButton
                         if (here != null) BookmarkStore.remove(here.id) else {
-                            val snip = (blocks.getOrNull(posNow) as? Block.Para)?.runs?.joinToString("") { it.text }?.take(120) ?: ""
-                            BookmarkStore.add(Bookmark(titleKey = title.readKey, chapterID = curCh.id, chapterLabel = curCh.title, position = posNow, isText = true, snippet = snip))
+                            val snip = blocks[posNow].sourceText().drop(current.offset).take(120).ifEmpty { "Иллюстрация" }
+                            BookmarkStore.add(Bookmark(titleKey = title.readKey, chapterID = curCh.id, chapterLabel = curCh.title, position = posNow, isText = true, snippet = snip, textOffset = current.offset, fraction = current.fraction))
                         }
                     }) { Text(if (here != null) "★" else "☆", style = MaterialTheme.typography.titleLarge) }
                     IconButton(onClick = { showBookmarks = true }) { Icon(Icons.AutoMirrored.Filled.List, "Закладки и заметки") }
@@ -596,13 +669,17 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
 
     if (showBookmarks) {
         BookmarksSheet(
-            titleKey = title.readKey, chapters = chapters,
+            titleKey = title.readKey, chapters = chapters, chapterId = chapterId, blocks = blocks,
             onJump = { chId, pos ->
                 val ci = chapters.indexOfFirst { it.id == chId }
                 if (ci >= 0) {
-                    pendingBlock = pos
-                    if (ci != index) index = ci
-                    else if (mode == "scroll") { /* ScrollBody подхватит pendingBlock */ } else pendingBlock = null
+                    if (ci != index) {
+                        jump = chId to pos
+                        index = ci
+                    } else pos.validFor(blocks)?.let {
+                        rememberPosition(it)
+                        revision++
+                    }
                 }
                 showBookmarks = false
             },
@@ -619,7 +696,7 @@ fun NovelReaderScreen(route: Route.Novel, onClose: () -> Unit) {
 
     if (showSettings) {
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Чтение", style = MaterialTheme.typography.titleLarge)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Размер шрифта: ${fontSize.toInt()}", Modifier.weight(1f))
@@ -707,9 +784,9 @@ private fun ScrollBody(
     indent: Boolean = false,
     margin: Float = 16f,
     highlights: Map<Int, Int> = emptyMap(),
-    scrollTo: Int? = null,
-    onScrolled: () -> Unit = {},
-    onVisible: (Int) -> Unit = {},
+    position: NovelPosition?,
+    revision: Int,
+    onVisible: (NovelPosition) -> Unit,
     onLongBlock: (Int) -> Unit = {},
 ) {
     val family = if (serif) FontFamily.Serif else FontFamily.SansSerif
@@ -732,19 +809,56 @@ private fun ScrollBody(
     }
     val minutes = maxOf(1, Math.round(words / 180.0).toInt())
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(key) { listState.scrollToItem(0) }
-    LaunchedEffect(scrollTo, loading, blocks.size) {
-        val t = scrollTo ?: return@LaunchedEffect
-        if (loading || blocks.isEmpty()) return@LaunchedEffect
-        listState.scrollToItem((t + 2).coerceAtMost(blocks.size + 1))
-        onScrolled()
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { onVisible(maxOf(0, it - 2)) }
+    val layouts = remember(blocks) { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.text.TextLayoutResult>() }
+    val images = remember(blocks) { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val scale = LocalDensity.current
+    LaunchedEffect(key, blocks, loading, revision, viewport, scale, fontSize, serif, lineGap, bold, justify, indent, margin) {
+        if (loading || blocks.isEmpty() || viewport == IntSize.Zero) return@LaunchedEffect
+        val at = position
+        if (at == null) listState.scrollToItem(0)
+        else {
+            val item = at.block + 2
+            listState.scrollToItem(item)
+            withFrameNanos { }
+            val y = when {
+                at.fraction > 0f -> {
+                    val height = kotlinx.coroutines.withTimeoutOrNull(3000L) { snapshotFlow { images[at.block] ?: 0 }.first { it > 0 } } ?: 0
+                    (height * at.fraction).roundToInt()
+                }
+                at.offset > 0 -> {
+                    val layout = snapshotFlow { layouts[at.block] }.first { it != null }!!
+                    layout.getLineTop(layout.getLineForOffset(at.offset)).roundToInt()
+                }
+                else -> 0
+            }
+            if (y > 0) listState.scrollToItem(item, y)
+        }
+        var moving = false
+        snapshotFlow {
+            Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, listState.isScrollInProgress)
+        }.collect { (item, pixels, scrolling) ->
+            if (!scrolling && !moving) return@collect
+            moving = scrolling
+            val i = (item - 2).coerceIn(blocks.indices)
+            val y = if (item == i + 2) pixels else 0
+            val layout = layouts[i]
+            when {
+                blocks[i] is Block.Image -> {
+                    val height = images[i] ?: return@collect
+                    if (height > 0) onVisible(NovelPosition(i, fraction = (y.toFloat() / height).coerceIn(0f, 1f)))
+                }
+                layout != null -> {
+                    val line = layout.getLineForVerticalPosition(y.toFloat())
+                    onVisible(NovelPosition(i, layout.getLineStart(line)))
+                }
+                blocks[i] is Block.Rule -> onVisible(NovelPosition(i))
+            }
+        }
     }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } },
+        modifier = Modifier.fillMaxSize().onSizeChanged { viewport = it }.pointerInput(Unit) { detectTapGestures { onTap() } },
         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = margin.dp, end = margin.dp, top = 88.dp, bottom = 130.dp),
         verticalArrangement = Arrangement.spacedBy((fontSize * (0.5f + lineGap)).dp),
     ) {
@@ -758,6 +872,12 @@ private fun ScrollBody(
             item { Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = colors.fg) } }
         }
         items(blocks.size) { i ->
+            DisposableEffect(layouts, i) {
+                onDispose { layouts.remove(i); images.remove(i) }
+            }
+            val marked = Modifier.then(hl(i)).pointerInput(i) {
+                detectTapGestures(onLongPress = { onLongBlock(i) }, onTap = { onTap() })
+            }
             when (val b = blocks[i]) {
                 is Block.Para -> Text(
                     buildAnnotatedString {
@@ -773,24 +893,24 @@ private fun ScrollBody(
                     color = colors.fg, fontFamily = family, fontSize = fontSize.sp, lineHeight = lh,
                     fontWeight = baseWeight, textAlign = textAlign,
                     style = androidx.compose.ui.text.TextStyle(textIndent = paraIndent),
-                    modifier = Modifier.fillMaxWidth().then(hl(i)).pointerInput(i) { detectTapGestures(onLongPress = { onLongBlock(i) }, onTap = { onTap() }) },
+                    modifier = Modifier.fillMaxWidth().then(marked), onTextLayout = { layouts[i] = it },
                 )
-                is Block.Heading -> Text(b.text, color = colors.fg, fontFamily = family, fontWeight = FontWeight.Bold, fontSize = (fontSize + 4).sp)
+                is Block.Heading -> Text(b.text, modifier = marked, onTextLayout = { layouts[i] = it }, color = colors.fg, fontFamily = family, fontWeight = FontWeight.Bold, fontSize = (fontSize + 4).sp)
                 is Block.Quote -> {
                     val accent = MaterialTheme.colorScheme.primary
                     Text(
                         b.text,
-                        Modifier.padding(start = 12.dp).drawBehind {
+                        marked.padding(start = 12.dp).drawBehind {
                             drawRect(accent, topLeft = Offset(-12.dp.toPx(), 0f), size = Size(3.dp.toPx(), size.height))
                         },
-                        color = colors.fg, fontFamily = family, fontStyle = FontStyle.Italic, fontSize = fontSize.sp, lineHeight = lh,
+                        onTextLayout = { layouts[i] = it }, color = colors.fg, fontFamily = family, fontStyle = FontStyle.Italic, fontSize = fontSize.sp, lineHeight = lh,
                     )
                 }
                 is Block.Image -> AsyncImage(
                     model = b.url,
-                    contentDescription = null,
+                    contentDescription = "Иллюстрация " + (i + 1),
                     contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxWidth().onSizeChanged { images[i] = it.height }.clip(RoundedCornerShape(12.dp)),
                 )
                 is Block.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).background(colors.fg.copy(alpha = 0.2f)).padding(0.5.dp))
             }
@@ -825,28 +945,48 @@ fun ChapterDownloadButton(title: Title, chapter: Chapter, all: List<Chapter>) {
     }) { Text(label) }
 }
 
-/** Закладки, выделения и заметки к этому тайтлу. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+internal fun novelContents(blocks: List<Block>): List<Pair<Int, String>> = buildList {
+    var image = 0
+    for ((i, block) in blocks.withIndex()) {
+        when (block) {
+            is Block.Heading -> add(i to block.text)
+            is Block.Image -> add(i to "Иллюстрация " + (++image))
+            else -> Unit
+        }
+    }
+}
+
 @Composable
-private fun BookmarksSheet(titleKey: Int, chapters: List<Chapter>, onJump: (Int, Int) -> Unit, onClose: () -> Unit) {
+private fun BookmarksSheet(titleKey: Int, chapters: List<Chapter>, chapterId: Int?, blocks: List<Block>,
+    onJump: (Int, NovelPosition) -> Unit, onClose: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
-    val bms = BookmarkStore.items.filter { it.titleKey == titleKey }.sortedByDescending { it.created }
+    val contents = remember(blocks) { novelContents(blocks) }
+    val bms = BookmarkStore.items.filter { it.isText && it.titleKey == titleKey }.sortedByDescending { it.created }
     val hls = HighlightStore.items.filter { it.titleKey == titleKey }.sortedByDescending { it.created }
     var noteFor by remember { mutableStateOf<String?>(null) }
     var noteText by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Закладки и заметки", style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Закладки ${bms.size}") })
                 FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Выделения ${hls.size}") })
+                if (contents.isNotEmpty()) FilterChip(tab == 2, { tab = 2 }, { Text("Содержание") })
             }
             LazyColumn(Modifier.height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (tab == 0) {
+                if (tab == 2 && chapterId != null) {
+                    items(contents, key = { it.first }) { (block, label) ->
+                        Surface(onClick = { onJump(chapterId, NovelPosition(block)) },
+                            shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                            Text(label, Modifier.fillMaxWidth().padding(14.dp))
+                        }
+                    }
+                } else if (tab == 0) {
                     if (bms.isEmpty()) item { Text("Закладок пока нет. Нажмите значок закладки вверху в читалке.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(bms, key = { it.id }) { b ->
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable { onJump(b.chapterID, b.position) }.padding(12.dp)) {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable(enabled = chapters.any { it.id == b.chapterID }) { onJump(b.chapterID, NovelPosition(b.position.coerceAtLeast(0), b.textOffset, b.fraction)) }.padding(12.dp)) {
                             Text(b.chapterLabel, fontWeight = FontWeight.SemiBold)
+                            if (chapters.none { it.id == b.chapterID }) Text("Глава недоступна в этом списке")
                             if (b.snippet.isNotEmpty()) Text(b.snippet, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             if (b.note.isNotEmpty()) Text("✎ ${b.note}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                             Row {
@@ -856,10 +996,11 @@ private fun BookmarksSheet(titleKey: Int, chapters: List<Chapter>, onJump: (Int,
                         }
                     }
                 } else {
-                    if (hls.isEmpty()) item { Text("Выделений пока нет. Нажмите и удерживайте абзац в режиме прокрутки.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (hls.isEmpty()) item { Text("Выделений пока нет. Нажмите и удерживайте абзац в любом режиме.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(hls, key = { it.id }) { h ->
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(Highlight.PALETTE[h.color.coerceIn(0, 3)]).copy(alpha = 0.18f)).clickable { onJump(h.chapterID, h.start) }.padding(12.dp)) {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(Highlight.PALETTE[h.color.coerceIn(0, 3)]).copy(alpha = 0.18f)).clickable(enabled = chapters.any { it.id == h.chapterID }) { onJump(h.chapterID, NovelPosition(h.start.coerceAtLeast(0))) }.padding(12.dp)) {
                             Text(h.chapterLabel, fontWeight = FontWeight.SemiBold)
+                            if (chapters.none { it.id == h.chapterID }) Text("Глава недоступна в этом списке")
                             Text(h.snippet, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             if (h.note.isNotEmpty()) Text("✎ ${h.note}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = { HighlightStore.remove(h.id) }) { Text("Удалить") }
@@ -885,7 +1026,7 @@ private fun BookmarksSheet(titleKey: Int, chapters: List<Chapter>, onJump: (Int,
 private fun HighlightDialog(titleKey: Int, chapter: Chapter, block: Int, blocks: List<Block>, onClose: () -> Unit) {
     val existing = HighlightStore.block(titleKey, chapter.id, block)
     var note by remember { mutableStateOf(existing?.note ?: "") }
-    val snippet = (blocks.getOrNull(block) as? Block.Para)?.runs?.joinToString("") { it.text } ?: ""
+    val snippet = blocks.getOrNull(block)?.sourceText().orEmpty()
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Выделить абзац") },
